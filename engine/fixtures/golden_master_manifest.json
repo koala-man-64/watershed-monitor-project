@@ -1,0 +1,805 @@
+{
+  "manifest_version": "1.0.0",
+  "schema_version": "1.0.0",
+  "source": {
+    "filename": "12-04-26 PRW PLIA Dist 12-10-26 300PM.xlsm",
+    "sha256": "4df2f41950d6c0d3a5a24cad5ea17a49a5c1a792318e62b2bdd2070ae7313c34",
+    "size_bytes": 7531035
+  },
+  "canonical_sha256": "ba4941e0f93635ed4c72f20c3f800e409a151b8f55d97cdd819d54d9efbd2518",
+  "totals": {
+    "sheets": 17,
+    "charts": 58,
+    "chart_series": 118,
+    "controls": 101,
+    "error_cells": 494,
+    "defined_names": 29,
+    "broken_defined_names": 24
+  },
+  "sheets": [
+    {
+      "index": 1,
+      "name": "Main Menu",
+      "max_row": 657,
+      "max_col": 39,
+      "non_empty_cells": 530,
+      "formula_cells": 483,
+      "error_cells": {},
+      "chart_count": 0,
+      "control_count": 19
+    },
+    {
+      "index": 2,
+      "name": "Import Data",
+      "max_row": 2768,
+      "max_col": 64,
+      "non_empty_cells": 470,
+      "formula_cells": 137,
+      "error_cells": {},
+      "chart_count": 0,
+      "control_count": 10
+    },
+    {
+      "index": 3,
+      "name": "Lake Chemistry",
+      "max_row": 6096,
+      "max_col": 115,
+      "non_empty_cells": 22898,
+      "formula_cells": 8579,
+      "error_cells": {
+        "#DIV/0!": 1
+      },
+      "chart_count": 2,
+      "control_count": 5
+    },
+    {
+      "index": 4,
+      "name": "Lake Probe",
+      "max_row": 56161,
+      "max_col": 2562,
+      "non_empty_cells": 158604,
+      "formula_cells": 19904,
+      "error_cells": {},
+      "chart_count": 4,
+      "control_count": 6
+    },
+    {
+      "index": 5,
+      "name": "Stream Chemistry",
+      "max_row": 4006,
+      "max_col": 103,
+      "non_empty_cells": 14654,
+      "formula_cells": 6544,
+      "error_cells": {},
+      "chart_count": 2,
+      "control_count": 5
+    },
+    {
+      "index": 6,
+      "name": "Stream Probe",
+      "max_row": 3938,
+      "max_col": 378,
+      "non_empty_cells": 9540,
+      "formula_cells": 441,
+      "error_cells": {},
+      "chart_count": 2,
+      "control_count": 5
+    },
+    {
+      "index": 7,
+      "name": "Flow & Rain Data",
+      "max_row": 1983,
+      "max_col": 109,
+      "non_empty_cells": 23057,
+      "formula_cells": 1488,
+      "error_cells": {},
+      "chart_count": 0,
+      "control_count": 10
+    },
+    {
+      "index": 8,
+      "name": "Flow-Rain-TP Comparison",
+      "max_row": 778,
+      "max_col": 1726,
+      "non_empty_cells": 3757,
+      "formula_cells": 660,
+      "error_cells": {
+        "#REF!": 97
+      },
+      "chart_count": 3,
+      "control_count": 4
+    },
+    {
+      "index": 9,
+      "name": "Wet Weather TP",
+      "max_row": 600,
+      "max_col": 41,
+      "non_empty_cells": 7749,
+      "formula_cells": 38,
+      "error_cells": {},
+      "chart_count": 2,
+      "control_count": 4
+    },
+    {
+      "index": 10,
+      "name": "Trib Flow Corr",
+      "max_row": 242,
+      "max_col": 68,
+      "non_empty_cells": 778,
+      "formula_cells": 82,
+      "error_cells": {
+        "#DIV/0!": 6
+      },
+      "chart_count": 14,
+      "control_count": 3
+    },
+    {
+      "index": 11,
+      "name": "Annual Averages",
+      "max_row": 6082,
+      "max_col": 56,
+      "non_empty_cells": 1836,
+      "formula_cells": 998,
+      "error_cells": {},
+      "chart_count": 10,
+      "control_count": 5
+    },
+    {
+      "index": 12,
+      "name": "Moving Average",
+      "max_row": 6033,
+      "max_col": 47,
+      "non_empty_cells": 995,
+      "formula_cells": 275,
+      "error_cells": {},
+      "chart_count": 2,
+      "control_count": 5
+    },
+    {
+      "index": 13,
+      "name": "Long-Term Trends",
+      "max_row": 473,
+      "max_col": 145,
+      "non_empty_cells": 3333,
+      "formula_cells": 2540,
+      "error_cells": {
+        "#DIV/0!": 2,
+        "#N/A": 364
+      },
+      "chart_count": 4,
+      "control_count": 5
+    },
+    {
+      "index": 14,
+      "name": "Watershed Mass Bal",
+      "max_row": 55,
+      "max_col": 34,
+      "non_empty_cells": 184,
+      "formula_cells": 60,
+      "error_cells": {},
+      "chart_count": 0,
+      "control_count": 4
+    },
+    {
+      "index": 15,
+      "name": "Lake TP Model",
+      "max_row": 455,
+      "max_col": 532,
+      "non_empty_cells": 22965,
+      "formula_cells": 21815,
+      "error_cells": {
+        "#REF!": 24
+      },
+      "chart_count": 8,
+      "control_count": 3
+    },
+    {
+      "index": 16,
+      "name": "Support",
+      "max_row": 205,
+      "max_col": 27,
+      "non_empty_cells": 1101,
+      "formula_cells": 224,
+      "error_cells": {},
+      "chart_count": 2,
+      "control_count": 3
+    },
+    {
+      "index": 17,
+      "name": "Miscellaneous",
+      "max_row": 340,
+      "max_col": 51,
+      "non_empty_cells": 271,
+      "formula_cells": 46,
+      "error_cells": {},
+      "chart_count": 3,
+      "control_count": 5
+    }
+  ],
+  "record_counts": {
+    "warnings": 13,
+    "lake_chemistry": {
+      "vol_wt_tp": {
+        "records": 742,
+        "first_date": "1990-01-03",
+        "last_date": "2026-12-04"
+      },
+      "sur_tp": {
+        "records": 742,
+        "first_date": "1990-01-03",
+        "last_date": "2026-12-04"
+      },
+      "mid_tp": {
+        "records": 742,
+        "first_date": "1990-01-03",
+        "last_date": "2026-12-04"
+      },
+      "bot_tp": {
+        "records": 742,
+        "first_date": "1990-01-03",
+        "last_date": "2026-12-04"
+      },
+      "no3": {
+        "records": 163,
+        "first_date": "2004-07-14",
+        "last_date": "2008-11-12"
+      },
+      "chl": {
+        "records": 555,
+        "first_date": "1990-04-18",
+        "last_date": "2011-12-21"
+      },
+      "secchi_ft": {
+        "records": 1260,
+        "first_date": "1990-01-03",
+        "last_date": "2026-12-04"
+      },
+      "tdp": {
+        "records": 152,
+        "first_date": "2004-08-11",
+        "last_date": "2009-01-27"
+      }
+    },
+    "lake_probe": {
+      "records": 3808,
+      "profiles": 476,
+      "by_depth_ft": {
+        "0": 476,
+        "7.5": 476,
+        "15": 476,
+        "30": 476,
+        "45": 476,
+        "60": 476,
+        "75": 476,
+        "90": 476
+      }
+    },
+    "stream_chemistry": {
+      "Stone": {
+        "records": 482,
+        "first_date": "2003-10-15",
+        "last_date": "2026-12-04"
+      },
+      "Vet's": {
+        "records": 285,
+        "first_date": "2003-11-24",
+        "last_date": "2026-12-04"
+      },
+      "Haze": {
+        "records": 270,
+        "first_date": "2010-11-09",
+        "last_date": "2026-12-04"
+      },
+      "Carter": {
+        "records": 189,
+        "first_date": "2017-06-06",
+        "last_date": "2026-12-04"
+      },
+      "Pioneer": {
+        "records": 213,
+        "first_date": "2016-06-15",
+        "last_date": "2026-12-04"
+      },
+      "USGS": {
+        "records": 886,
+        "first_date": "1989-11-30",
+        "last_date": "2026-12-04"
+      },
+      "Ind Hill": {
+        "records": 169,
+        "first_date": "2015-09-16",
+        "last_date": "2023-08-30"
+      },
+      "Dead": {
+        "records": 857,
+        "first_date": "1989-11-30",
+        "last_date": "2026-12-04"
+      },
+      "Collison": {
+        "records": 73,
+        "first_date": "2004-01-26",
+        "last_date": "2026-02-04"
+      },
+      "M 665": {
+        "records": 20,
+        "first_date": "2025-11-12",
+        "last_date": "2026-12-04"
+      },
+      "Reynolds": {
+        "records": 21,
+        "first_date": "2025-11-12",
+        "last_date": "2026-12-04"
+      },
+      "Burnt Mill": {
+        "records": 21,
+        "first_date": "2025-11-12",
+        "last_date": "2026-12-04"
+      },
+      "NewSite4": {
+        "records": 1,
+        "first_date": null,
+        "last_date": null
+      }
+    },
+    "stream_probe": {
+      "Stone": {
+        "records": 242,
+        "first_date": "2015-08-05",
+        "last_date": "2026-12-04"
+      },
+      "Vet's": {
+        "records": 215,
+        "first_date": "2016-09-16",
+        "last_date": "2026-12-04"
+      },
+      "Haze": {
+        "records": 217,
+        "first_date": "2016-09-16",
+        "last_date": "2026-11-04"
+      },
+      "Carter": {
+        "records": 202,
+        "first_date": "2017-06-06",
+        "last_date": "2026-12-04"
+      },
+      "Pioneer": {
+        "records": 224,
+        "first_date": "2016-06-15",
+        "last_date": "2026-12-04"
+      },
+      "USGS": {
+        "records": 256,
+        "first_date": "2015-01-29",
+        "last_date": "2026-12-04"
+      },
+      "Ind Hill": {
+        "records": 14,
+        "first_date": "2023-01-26",
+        "last_date": "2023-08-30"
+      },
+      "Dead": {
+        "records": 255,
+        "first_date": "2015-01-29",
+        "last_date": "2026-12-04"
+      },
+      "Collison": {
+        "records": 81,
+        "first_date": "2020-12-02",
+        "last_date": "2026-02-04"
+      },
+      "M 665": {
+        "records": 20,
+        "first_date": "2025-11-12",
+        "last_date": "2026-12-04"
+      },
+      "Reynolds": {
+        "records": 21,
+        "first_date": "2025-11-12",
+        "last_date": "2026-12-04"
+      },
+      "Burnt Mill": {
+        "records": 21,
+        "first_date": "2025-11-12",
+        "last_date": "2026-12-04"
+      }
+    },
+    "flow_rain": {
+      "records": 13064,
+      "flow_values": 13064,
+      "rain_values": 5844,
+      "first_date": "1990-01-01",
+      "last_date": "2025-12-31"
+    },
+    "wet_weather": {
+      "Stone / Dead / Ind Hill": {
+        "records": 120,
+        "first_date": "2003-05-11",
+        "last_date": "2022-04-09"
+      },
+      "Brundage / Carter / Collison": {
+        "records": 200,
+        "first_date": "2003-05-11",
+        "last_date": "2025-06-27"
+      },
+      "USGS / Vet's / Haze / Pioneer": {
+        "records": 168,
+        "first_date": "2004-08-09",
+        "last_date": "2025-06-27"
+      }
+    },
+    "trib_regressions": {
+      "Stone": 18,
+      "BC Old Res": 17,
+      "Vet's": 21,
+      "Carter": 20,
+      "Pioneer": 19,
+      "Collison": 23,
+      "Dead": 23,
+      "M22": 22,
+      "M 665": 21,
+      "Reynolds": 23,
+      "Burnt Mill": 23,
+      "NewSite4": 9,
+      "NewSite5": 0,
+      "NewSite6": 0
+    },
+    "annual_averages": 17,
+    "mass_balance": 13,
+    "lake_tp_model": 131,
+    "moving_average_anomalies": 11,
+    "long_term_trend_errors": 366,
+    "cell_comments": 28,
+    "blank_measurements": 1
+  },
+  "checkpoints": {
+    "vol_wt_tp": {
+      "weights": {
+        "sur": 0.12617987031294045,
+        "mid": 0.8557316041725398,
+        "bot": 0.018088525514519303
+      },
+      "rows_total": 742,
+      "rows_compared": 742,
+      "max_relative_error": 0.0,
+      "max_relative_error_row": null
+    },
+    "main_menu": [
+      {
+        "label": "Lake TP",
+        "last_value": 8.294516380039466,
+        "last_date": "2026-12-04",
+        "yellow_threshold": 9.376237454940805,
+        "red_threshold": 10.86005920256709,
+        "status": "normal"
+      },
+      {
+        "label": "Secchi (ft)",
+        "last_value": 20.0,
+        "last_date": "2026-12-04",
+        "yellow_threshold": 11.672223554864562,
+        "red_threshold": 9.111668665630175,
+        "status": "normal"
+      },
+      {
+        "label": "Sur Temp (F)",
+        "last_value": 44.1,
+        "last_date": "2026-12-04",
+        "yellow_threshold": 76.3631576545672,
+        "red_threshold": 83.8099419758011,
+        "status": "normal"
+      },
+      {
+        "label": "Bot Temp (F)",
+        "last_value": 43.9,
+        "last_date": "2026-12-04",
+        "yellow_threshold": 50.72440267396985,
+        "red_threshold": 52.54439772889208,
+        "status": "normal"
+      },
+      {
+        "label": "Bot Oxygen",
+        "last_value": 11.21,
+        "last_date": "2026-12-04",
+        "yellow_threshold": 4.0,
+        "red_threshold": 2.0,
+        "status": "normal"
+      },
+      {
+        "label": "Stone TP",
+        "last_value": 11.471160190911505,
+        "last_date": "2026-12-04",
+        "yellow_threshold": 13.654379900565889,
+        "red_threshold": 16.081874447175508,
+        "status": "normal"
+      },
+      {
+        "label": "Vet's TP",
+        "last_value": 10.484607844567142,
+        "last_date": "2026-12-04",
+        "yellow_threshold": 15.921394150872722,
+        "red_threshold": 19.071555059759277,
+        "status": "normal"
+      },
+      {
+        "label": "Haze TP",
+        "last_value": 29.635329861840063,
+        "last_date": "2026-12-04",
+        "yellow_threshold": 17.975833049505002,
+        "red_threshold": 22.657389606110144,
+        "status": "red"
+      },
+      {
+        "label": "Carter TP",
+        "last_value": 33.233344301448916,
+        "last_date": "2026-12-04",
+        "yellow_threshold": 19.550231656015512,
+        "red_threshold": 25.695185410112153,
+        "status": "red"
+      },
+      {
+        "label": "Pioneer TP",
+        "last_value": 14.25671975706029,
+        "last_date": "2026-12-04",
+        "yellow_threshold": 19.74736310984146,
+        "red_threshold": 24.72574042644102,
+        "status": "normal"
+      },
+      {
+        "label": "USGS TP",
+        "last_value": 11.819355136680102,
+        "last_date": "2026-12-04",
+        "yellow_threshold": 20.328485740895356,
+        "red_threshold": 25.17478575576353,
+        "status": "normal"
+      },
+      {
+        "label": "Collison TP",
+        "last_value": 9.5,
+        "last_date": "2026-02-04",
+        "yellow_threshold": 24.180416346455075,
+        "red_threshold": 33.26965001173953,
+        "status": "stale"
+      },
+      {
+        "label": "NB Dead TP",
+        "last_value": 11.935420118602968,
+        "last_date": "2026-12-04",
+        "yellow_threshold": 18.51922507751629,
+        "red_threshold": 22.752653356009333,
+        "status": "normal"
+      }
+    ],
+    "annual_averages": [
+      {
+        "year": 2010,
+        "lake_tp": 8.28,
+        "pct_attainment": 48.49315068493151
+      },
+      {
+        "year": 2011,
+        "lake_tp": 7.86,
+        "pct_attainment": 65.47945205479452
+      },
+      {
+        "year": 2012,
+        "lake_tp": 8.04,
+        "pct_attainment": 67.3972602739726
+      },
+      {
+        "year": 2013,
+        "lake_tp": 8.37,
+        "pct_attainment": 61.64383561643836
+      },
+      {
+        "year": 2014,
+        "lake_tp": 7.3,
+        "pct_attainment": 59.45205479452055
+      },
+      {
+        "year": 2015,
+        "lake_tp": 8.34,
+        "pct_attainment": 33.6986301369863
+      },
+      {
+        "year": 2016,
+        "lake_tp": 8.95,
+        "pct_attainment": 14.246575342465754
+      },
+      {
+        "year": 2017,
+        "lake_tp": 7.59,
+        "pct_attainment": 67.67123287671232
+      },
+      {
+        "year": 2018,
+        "lake_tp": 7.66,
+        "pct_attainment": 66.3013698630137
+      },
+      {
+        "year": 2019,
+        "lake_tp": 7.78,
+        "pct_attainment": 62.19178082191781
+      },
+      {
+        "year": 2020,
+        "lake_tp": 7.58,
+        "pct_attainment": 69.86301369863014
+      },
+      {
+        "year": 2021,
+        "lake_tp": 7.92,
+        "pct_attainment": 53.6986301369863
+      },
+      {
+        "year": 2022,
+        "lake_tp": 7.84,
+        "pct_attainment": 56.16438356164384
+      },
+      {
+        "year": 2023,
+        "lake_tp": 7.19,
+        "pct_attainment": 90.95890410958904
+      },
+      {
+        "year": 2024,
+        "lake_tp": 7.15,
+        "pct_attainment": 88.76712328767124
+      },
+      {
+        "year": 2025,
+        "lake_tp": 7.95,
+        "pct_attainment": 56.71232876712329
+      },
+      {
+        "year": 2026,
+        "lake_tp": 8.52,
+        "pct_attainment": 27.671232876712327
+      }
+    ],
+    "sediment_release_average": {
+      "cached_e43": 204.6,
+      "stray_e38": 172.5,
+      "true_mean": 172.12941176470588
+    },
+    "lake_tp_model": [
+      {
+        "year": 2008,
+        "modeled_tp": 7.6710282339610645,
+        "observed_tp": 7.94,
+        "squared_error": 0.07234581092610408
+      },
+      {
+        "year": 2009,
+        "modeled_tp": 7.682125391344556,
+        "observed_tp": 7.78,
+        "squared_error": 0.00957943901945637
+      },
+      {
+        "year": 2010,
+        "modeled_tp": 7.693181361237191,
+        "observed_tp": 8.28,
+        "squared_error": 0.344356114799435
+      },
+      {
+        "year": 2011,
+        "modeled_tp": 7.7041925362303925,
+        "observed_tp": 7.86,
+        "squared_error": 0.024275965766317666
+      },
+      {
+        "year": 2012,
+        "modeled_tp": 7.715155617609046,
+        "observed_tp": 8.04,
+        "squared_error": 0.10552387277095986
+      },
+      {
+        "year": 2013,
+        "modeled_tp": 7.726067517011973,
+        "observed_tp": 8.37,
+        "squared_error": 0.4146490426471244
+      },
+      {
+        "year": 2014,
+        "modeled_tp": 7.736925271139964,
+        "observed_tp": 7.3,
+        "squared_error": 0.19090369256073128
+      },
+      {
+        "year": 2015,
+        "modeled_tp": 7.747725969362358,
+        "observed_tp": 8.34,
+        "squared_error": 0.3507885273677579
+      },
+      {
+        "year": 2016,
+        "modeled_tp": 7.758466693829938,
+        "observed_tp": 8.95,
+        "squared_error": 1.4197516197125575
+      },
+      {
+        "year": 2017,
+        "modeled_tp": 7.769144471507973,
+        "observed_tp": 7.59,
+        "squared_error": 0.03209274167187098
+      },
+      {
+        "year": 2018,
+        "modeled_tp": 7.779756237393762,
+        "observed_tp": 7.66,
+        "squared_error": 0.014341556394711122
+      },
+      {
+        "year": 2019,
+        "modeled_tp": 7.790298808073483,
+        "observed_tp": 7.78,
+        "squared_error": 0.00010606544773442813
+      },
+      {
+        "year": 2020,
+        "modeled_tp": 7.800768864698225,
+        "observed_tp": 7.58,
+        "squared_error": 0.04873889162014303
+      },
+      {
+        "year": 2021,
+        "modeled_tp": 7.81116294441464,
+        "observed_tp": 7.92,
+        "squared_error": 0.011845504668490681
+      },
+      {
+        "year": 2022,
+        "modeled_tp": 7.821477439266843,
+        "observed_tp": 7.84,
+        "squared_error": 0.00034308525611347935
+      },
+      {
+        "year": 2023,
+        "modeled_tp": 7.831708601589132,
+        "observed_tp": 7.19,
+        "squared_error": 0.4117899293534791
+      },
+      {
+        "year": 2024,
+        "modeled_tp": 7.841852554929915,
+        "observed_tp": 7.15,
+        "squared_error": 0.4786599577630502
+      },
+      {
+        "year": 2025,
+        "modeled_tp": 7.8519053095824285,
+        "observed_tp": 7.95,
+        "squared_error": 0.00962256828811923
+      },
+      {
+        "year": 2026,
+        "modeled_tp": 7.864007547605891,
+        "observed_tp": 8.52,
+        "squared_error": 0.43032609759803647
+      }
+    ],
+    "lake_tp_calibration": {
+      "formula": "=SUM(Q47:Q62)",
+      "value": 3.451431859982987,
+      "recomputed_value": 3.451431859982987,
+      "last_year": 2023,
+      "value_with_all_observed_years": 4.370040483632192
+    },
+    "support_constants": {
+      "lake_volume_m3": 82031567.11002003,
+      "vol_weights": {
+        "sur": 0.12617987031294045,
+        "mid": 0.8557316041725398,
+        "bot": 0.018088525514519303
+      },
+      "sediment_release_rates_mg_m2_day": {
+        "oxic": 0.411,
+        "anoxic": 1.547
+      }
+    },
+    "lake_probe_bloat": {
+      "total_cells": 158604,
+      "bounded_cells": 39008,
+      "orphan_cells": 119596
+    }
+  }
+}
