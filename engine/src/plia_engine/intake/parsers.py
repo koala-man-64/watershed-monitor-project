@@ -54,6 +54,14 @@ _DATE_FORMATS = tuple(
     for time in ("", " %H:%M", " %H:%M:%S", " %I:%M %p", " %I:%M:%S %p")
 )
 
+#: "13-Aug-26", as Excel saves the dates of the lab's sheet to CSV, or "August 13, 2026".
+_NAMED_MONTH = re.compile(
+    r"(?:(\d{1,2})[- /]([a-z]{3,9})[- /]|([a-z]{3,9}) (\d{1,2}), ?)(\d{4}|\d{2})", re.IGNORECASE
+)
+_MONTHS = (
+    "january february march april may june july august september october november december".split()
+)
+
 
 class IntakeError(ValueError):
     """The file as a whole cannot be read as the expected export."""
@@ -126,14 +134,17 @@ def cell_number(value: Any) -> float | None:
 
 
 def cell_date(value: Any) -> datetime | None:
-    """A date cell, or text in ISO or US month-first form. Bare numbers are never dates."""
+    """A date cell, or text in ISO or US month-first form or with a named month.
+
+    Bare numbers are never dates.
+    """
     if isinstance(value, datetime):
         return value.replace(tzinfo=None)
     if isinstance(value, date):
         return datetime(value.year, value.month, value.day)
-    if not isinstance(value, str) or not re.search(r"\d[/-]\d", value):
+    text = _numeric_month(value.strip()) if isinstance(value, str) else ""
+    if not re.search(r"\d[/-]\d", text):
         return None
-    text = value.strip()
     try:
         return datetime.fromisoformat(text).replace(tzinfo=None)
     except ValueError:
@@ -144,6 +155,16 @@ def cell_date(value: Any) -> datetime | None:
         except ValueError:
             continue
     return None
+
+
+def _numeric_month(text: str) -> str:
+    """``text`` with its month as a number, when it is a date that names the month."""
+    if not (match := _NAMED_MONTH.fullmatch(text)):
+        return text
+    day, month, month_first, day_after, year = match.groups()
+    name = (month or month_first).casefold()
+    number = next((n for n, full in enumerate(_MONTHS, 1) if full.startswith(name)), None)
+    return f"{number}/{day or day_after}/{year}" if number else text
 
 
 def read_source(source: Path | str | bytes, filename: str | None = None) -> tuple[bytes, str]:
