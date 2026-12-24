@@ -203,6 +203,16 @@ def test_samples_in_columns_stay_apart_and_keep_the_average_given() -> None:
     assert (second.tp_ug_l, second.source_ref) == (10.0, "CSV!3:3")
 
 
+def test_averaging_adds_no_decimals_that_look_like_lab_precision() -> None:
+    """In floating point the mean of 7, 7.1 and 7.2 is 7.1000000000000005."""
+    text = b"Site,Date,Rep 1,Rep 2,Rep 3\nHaze,8/13/2026,7,7.1,7.2\nStone,8/13/2026,7,7.1,7.2\n"
+    records = parse_mdnr_lab_file(text, "lab.csv").records
+    assert [r.tp_ug_l for r in records] == [7.1, 7.1]
+    # Two rounded results often agree by chance. Only long decimals are worth a second look.
+    decisions = evaluate_intake_qa(records, as_of=RECEIVED).decisions
+    assert [f.code for d in decisions for f in d.findings] == []
+
+
 def test_the_day_of_an_upload_does_not_replace_a_date_that_cannot_be_read() -> None:
     text = b"Site,Date,TP\nHaze,Aug 13?,10\nStone,,11\n"
     haze, stone = parse_mdnr_lab_file(text, "lab.csv", sample_date=AUG_13).records
