@@ -453,7 +453,7 @@ def _lab_average(group: list[_Bottle]) -> tuple[float | None, list[str]]:
     if reported is None:
         for values in measured:
             values["used"] = True
-        return (fmean(v["tp_ug_l"] for v in measured) if measured else None), []
+        return _mean([v["tp_ug_l"] for v in measured]), []
     tolerance = average_tolerance(reported)
     for size in range(len(measured), 0, -1):
         for chosen in combinations(measured, size):
@@ -462,6 +462,13 @@ def _lab_average(group: list[_Bottle]) -> tuple[float | None, list[str]]:
                     values["used"] = True
                 return reported, [] if size == len(group) else [FLAG_LAB_EXCLUDED]
     return reported, [FLAG_AVERAGE_NOT_REPRODUCED]
+
+
+def _mean(values: list[float]) -> float | None:
+    """The mean without the noise of averaging: 7.1000000000000005 would pass for lab precision."""
+    if len(values) < 2:
+        return next(iter(values), None)
+    return float(f"{fmean(values):.15g}")
 
 
 # --- BCD YSI sonde export ------------------------------------------------------------------------
