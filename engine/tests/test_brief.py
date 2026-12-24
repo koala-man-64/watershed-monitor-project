@@ -207,6 +207,23 @@ def test_each_stream_result_says_whether_the_river_was_in_storm(facts: dict[str,
     assert table["collison_tp"]["river_flow"] is table["secchi"]["river_flow"] is None
 
 
+def test_the_river_is_shown_on_the_last_day_it_was_sampled() -> None:
+    # The lake alone was visited on December 18.
+    facts = release_facts(
+        lake_chemistry=[lake("2026-12-04", 8.0), lake("2026-12-18", 7.0)],
+        stream_chemistry=[
+            stream("Stone", "2026-11-04", 8.0),
+            stream("Stone", "2026-12-04", 9.0),
+            stream("Collison", "2026-12-10", 9.5),  # a tributary, not part of the profile
+        ],
+        flow_rain=flow_days("2026-11-30", 116.0, 115.0, 114.0, 114.0, 122.0),
+    )
+    river = facts["river"]
+    assert (facts["release_date"], river["sample_date"]) == ("2026-12-18", "2026-12-04")
+    assert river["flow"]["flow_cfs"] == 122.0
+    assert "Total phosphorus on 2026-12-04" in generate_release_brief(facts)["markdown"]
+
+
 def test_all_year_and_seasonal_thresholds(facts: dict[str, Any]) -> None:
     haze = facts["warning_table"]["haze_tp"]
     # Since 2016: 20, 8, 10, 12. Mean 12.5, squared deviations 56.25 + 20.25 + 6.25 + 0.25 = 83.

@@ -93,7 +93,7 @@ def extract_warnings(sheet: Sheet) -> list[WarningEntry]:
                 last_date=last_date,
                 yellow_threshold=yellow,
                 red_threshold=red,
-                status="stale" if stale else _threshold_status(value, yellow, red),
+                status="stale" if stale else threshold_status(value, yellow, red),
                 source_ref=sheet.source(f"W{r}"),
                 label=label,
                 yellow_formula=sheet.formula(f"Y{r}"),
@@ -103,7 +103,7 @@ def extract_warnings(sheet: Sheet) -> list[WarningEntry]:
     return warnings
 
 
-def _threshold_status(value: float | None, yellow: float | None, red: float | None) -> str:
+def threshold_status(value: float | None, yellow: float | None, red: float | None) -> str:
     if value is None or yellow is None or red is None:
         return "unknown"
     if red < yellow:  # Secchi depth and bottom oxygen: lower is worse

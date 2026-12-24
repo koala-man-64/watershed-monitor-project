@@ -38,27 +38,28 @@ FLAG_SUMMARY_MISMATCH = "lab_summary_mismatch"
 IntakeRecord = LakeChemistryRecord | LakeProbeRecord | StreamChemistryRecord | StreamProbeRecord
 Row = list[Any]
 
-#: Lab names that are not already aliases in the station registry. "Lake Ann Rd" is M 665, not
+#: Names in the source files that the station registry does not hold. "Lake Ann Rd" is M 665, not
 #: Reynolds (the Lake Ann outlet): the workbook files its 2026-08-13 average, 12.89, under M 665.
 _LAB_SITE_ALIASES = {
     "lake ann rd": "M 665",
     "reynolds rd": "Reynolds",
     "burnt mill rd": "Burnt Mill",
+    "platte lake (big platte)": LAKE_ALIAS,
 }
 _SITES = {
-    alias.casefold(): station.aliases[0] for station in STATIONS for alias in station.aliases
+    name.casefold(): station.site
+    for station in STATIONS
+    for name in (station.name, station.label, *station.aliases)
 } | _LAB_SITE_ALIASES
 _LAKE_LAYERS = {
     "lake sur": ("sur_tp", "Sur"),
     "lake mid": ("mid_tp", "Mid"),
     "lake bot": ("bot_tp", "Bot"),
 }
-_DATE_FORMATS = (
-    "%m/%d/%Y",
-    "%m/%d/%y",
-    "%m/%d/%Y %H:%M",
-    "%m/%d/%Y %H:%M:%S",
-    "%m/%d/%Y %I:%M:%S %p",
+_DATE_FORMATS = tuple(
+    day + time
+    for day in ("%m/%d/%Y", "%m/%d/%y", "%Y/%m/%d")
+    for time in ("", " %H:%M", " %H:%M:%S", " %I:%M %p", " %I:%M:%S %p")
 )
 
 
@@ -76,7 +77,7 @@ class IntakeFile:
 
 
 def workbook_site(name: str) -> str | None:
-    """The PLIA workbook's label for a site, or None when the name is not a known alias."""
+    """The PLIA workbook's label for a site, or None when nobody has used that name for one."""
     return _SITES.get(_key(name))
 
 
@@ -86,9 +87,23 @@ def decimal_places(value: float) -> int:
     return 0 if "e" in text else len(text.partition(".")[2].rstrip("0"))
 
 
-def agrees_at_entry_precision(exact: float, entered: float) -> bool:
+def agrees_at_entry_precision(exact: float, entered: float, least_digits: int = 2) -> bool:
     """Whether ``entered`` is ``exact`` as someone would type it: rounded, to 0.01 or finer."""
-    return abs(exact - entered) <= 0.5 * 10.0 ** -max(2, decimal_places(entered)) + 1e-9
+    return abs(exact - entered) <= 0.5 * 10.0 ** -max(least_digits, decimal_places(entered)) + 1e-9
+
+
+def agree_when_rounded(first: float, second: float, least_digits: int = 2) -> bool:
+    """Whether two numbers can be one result, written down with more decimals and with fewer."""
+    entered, exact = sorted((first, second), key=decimal_places)
+    return agrees_at_entry_precision(exact, entered, least_digits)
+
+
+def average_tolerance(reported: float) -> float:
+    """How far the mean of the bottles may lie from ``reported`` and still be the same average.
+
+    A retyped CSV holds rounded numbers, so allow for the digits it was given with.
+    """
+    return max(1e-9, 10.0 ** -max(2, decimal_places(reported)))
 
 
 # --- Cells and tables --------------------------------------------------------------------------
@@ -133,7 +148,7 @@ def cell_date(value: Any) -> datetime | None:
         pass
     for pattern in _DATE_FORMATS:
         try:
-            return datetime.strptime(text, pattern)
+            return datetime.strptime(text.replace("-", "/"), pattern)
         except ValueError:
             continue
     return None
@@ -166,7 +181,10 @@ def read_sheets(content: bytes) -> list[tuple[str, list[Row]]]:
 
 
 def _csv_rows(content: bytes) -> list[Row]:
-    return list(csv.reader(io.StringIO(_decode(content), newline="")))
+    text = _decode(content)
+    start = text[:10_000]
+    delimiter = "\t" if start.count("\t") > start.count(",") else ","
+    return list(csv.reader(io.StringIO(text, newline=""), delimiter=delimiter))
 
 
 def _read_xls(content: bytes) -> list[tuple[str, list[Row]]]:
@@ -203,27 +221,41 @@ def _decode(content: bytes) -> str:
         return content.decode("cp1252", errors="replace")
 
 
-# --- MDNR Platte River State Fish Hatchery lab workbook ------------------------------------------
+# --- MDNR Platte River State Fish Hatchery lab results -------------------------------------------
 
+#: Header words by column: the lab's own, and the others the portal takes in a retyped table.
 _LAB_COLUMNS = {
-    "site name": "site",
-    "sample date": "date",
-    "bottle": "bottle",
-    "abs": "absorbance",
-    "dilution": "dilution",
-    "l or h": "curve",
-    "tp": "tp",
-    "average": "average",
+    words: name
+    for name, accepted in {
+        "site": ("site name", "site", "station", "station name", "location"),
+        "date": ("sample date", "date", "collection date", "date collected"),
+        "bottle": ("bottle", "bottle id", "bottle number", "replicate", "rep"),
+        "absorbance": ("abs",),
+        "dilution": ("dilution",),
+        "curve": ("l or h",),
+        "tp": ("tp", "tp ug/l", "total phosphorus", "total phosphorus ug/l", "result", "value"),
+        "average": ("average", "avg", "mean", "average ug/l", "mean ug/l"),
+    }.items()
+    for words in accepted
 }
+#: A column that holds one bottle of every sample, such as "Rep 1 (ug/L)", "TP2" or "Bottle C".
+_BOTTLE_COLUMN = re.compile(
+    r"(tp )?(ug/l )?(rep|replicate|bottle|tp|r) ?([1-9]|[abc])( (tp )?ug/l)?"
+)
 
 
 def parse_mdnr_lab_file(
-    path_or_bytes: Path | str | bytes, filename: str | None = None
+    path_or_bytes: Path | str | bytes,
+    filename: str | None = None,
+    *,
+    sample_date: date | None = None,
 ) -> IntakeFile:
     """Lake and tributary total phosphorus from an MDNR hatchery lab file (.xls, .xlsx or .csv).
 
-    One record per site and date. ``value``/``tp_ug_l`` is the average the lab reported; every bottle
-    is kept in ``replicates``, including any the lab left out of that average (``used: False``).
+    One record per site and date, from one row per bottle, as the lab writes them, or from one row
+    per sample with a column for each bottle. ``value``/``tp_ug_l`` is the average the lab reported;
+    every bottle is kept in ``replicates``, including any the lab left out of that average
+    (``used: False``). ``sample_date`` is for rows that give no date.
     """
     content, name = read_source(path_or_bytes, filename)
     records: list[IntakeRecord] = []
@@ -231,11 +263,11 @@ def parse_mdnr_lab_file(
     metadata: dict[str, Any] = {}
     recognized = False
     for sheet, rows in read_sheets(content):
-        header = _lab_header(rows)
+        header = _lab_header(rows, needs_date=sample_date is None)
         if header is None:
             continue
         recognized = True
-        found = _lab_records(sheet, rows, *header, issues)
+        found = _lab_records(sheet, rows, *header, sample_date, issues)
         if found:
             metadata |= _lab_metadata(rows[: header[0]])
         records += found
@@ -244,14 +276,20 @@ def parse_mdnr_lab_file(
     return IntakeFile(name, hashlib.sha256(content).hexdigest(), records, issues, metadata)
 
 
-def _lab_header(rows: list[Row]) -> tuple[int, dict[str, int]] | None:
+def _lab_header(
+    rows: list[Row], *, needs_date: bool
+) -> tuple[int, dict[str, int], list[int]] | None:
+    """The header row, its known columns, and those that hold one bottle of every sample."""
     for index, row in enumerate(rows):
+        labels = [_header_words(value) if isinstance(value, str) else "" for value in row]
         columns: dict[str, int] = {}
-        for position, value in enumerate(row):
-            if (name := _LAB_COLUMNS.get(_key(value))) is not None:
+        for position, label in enumerate(labels):
+            if (name := _LAB_COLUMNS.get(label)) is not None:
                 columns.setdefault(name, position)
-        if {"site", "date", "tp"} <= columns.keys():
-            return index, columns
+        bottles = [i for i, label in enumerate(labels) if _BOTTLE_COLUMN.fullmatch(label)]
+        if "site" in columns and ("tp" in columns or bottles):
+            if "date" in columns or not needs_date:
+                return index, columns, bottles
     return None
 
 
@@ -282,45 +320,69 @@ def _lab_records(
     rows: list[Row],
     header_index: int,
     columns: dict[str, int],
+    bottle_columns: list[int],
+    sample_date: date | None,
     issues: list[dict[str, Any]],
 ) -> list[IntakeRecord]:
     def cell(row: Row, name: str) -> Any:
         position = columns.get(name)
         return row[position] if position is not None and position < len(row) else None
 
-    beside = max(columns.values()) + 1
+    beside = max(*columns.values(), *bottle_columns) + 1
     summary, notes = _lab_side_tables(rows, header_index, beside)
     bottles = []
     for index, row in enumerate(rows[header_index + 1 :], start=header_index + 1):
-        raw_tp = cell_text(cell(row, "tp"))
-        if raw_tp is None and cell_text(cell(row, "bottle")) is None:
+        reported = cell_number(cell(row, "average"))
+        measured = [(cell_text(cell(row, "bottle")), cell(row, "tp"))]
+        if bottle_columns:
+            # Beside the bottles, a TP column is the average the lab reported.
+            reported = cell_number(cell(row, "tp")) if reported is None else reported
+            measured = [
+                (cell_text(rows[header_index][position]), row[position])
+                for position in bottle_columns
+                if position < len(row) and cell_text(row[position]) is not None
+            ] or [(None, None)]
+        if reported is None and all(
+            name is None and cell_text(raw) is None for name, raw in measured
+        ):
             continue  # the template pre-fills site names in rows nobody used
         when = cell_date(cell(row, "date"))
-        bottles.append(
+        undated = cell_text(cell(row, "date")) is None
+        bottles += [
             _Bottle(
                 row_num=index + 1,
                 site=cell_text(cell(row, "site")) or "",
-                day=when.date() if when else None,
-                reported=cell_number(cell(row, "average")),
+                day=when.date() if when else sample_date if undated else None,
+                reported=reported,
                 values={
-                    "bottle": cell_text(cell(row, "bottle")),
+                    "bottle": name,
                     "absorbance": cell_number(cell(row, "absorbance")),
                     "dilution": cell_number(cell(row, "dilution")),
-                    "tp_ug_l": cell_number(cell(row, "tp")),
-                    "raw_tp": raw_tp,
+                    "tp_ug_l": cell_number(raw),
+                    "raw_tp": cell_text(raw),
                 },
             )
-        )
+            for name, raw in measured
+        ]
+
+    def sample(bottle: _Bottle) -> tuple[str, date | None, int | None]:
+        return _key(bottle.site), bottle.day, bottle.row_num if bottle_columns else None
 
     records = []
-    for (site_key, day), members in groupby(bottles, key=lambda b: (_key(b.site), b.day)):
+    for (site_key, day, _), members in groupby(bottles, key=sample):
         group = list(members)
         first, last = group[0].row_num, group[-1].row_num
         source_ref = f"{sheet}!{first}:{last}"
         layer = _LAKE_LAYERS.get(site_key)
         site = LAKE_ALIAS if layer else workbook_site(group[0].site)
-        if site is None or (layer and day is None):
-            reason = "no usable sample date" if site else f"unknown site {group[0].site!r}"
+        reason = None
+        if site is None:
+            reason = f"unknown site {group[0].site!r}"
+        elif layer is None and site == LAKE_ALIAS:
+            reason = "no lake layer; write Lake Sur, Lake Mid or Lake Bot"
+        elif layer and day is None:
+            reason = "no usable sample date"
+        if reason:
             issues.append({"source_ref": source_ref, "reason": reason})
             continue
 
@@ -379,8 +441,7 @@ def _lab_average(group: list[_Bottle]) -> tuple[float | None, list[str]]:
         for values in measured:
             values["used"] = True
         return (fmean(v["tp_ug_l"] for v in measured) if measured else None), []
-    # A retyped CSV holds rounded numbers, so allow for the digits it was given with.
-    tolerance = max(1e-9, 10.0 ** -max(2, decimal_places(reported)))
+    tolerance = average_tolerance(reported)
     for size in range(len(measured), 0, -1):
         for chosen in combinations(measured, size):
             if abs(fmean(v["tp_ug_l"] for v in chosen) - reported) <= tolerance:
@@ -436,16 +497,19 @@ _SONDE_MEASURES = ("temp_f", "do_mg_l", "cond_us_cm", "ph", "orp_mv")
 _NEEDS_UNIT = re.compile(r"(water )?temp(erature)?|depth|o?do|dissolved oxygen|sp ?c(ond)?")
 
 
-def parse_bcd_sonde_csv(text_or_bytes: str | bytes, filename: str = "sonde.csv") -> IntakeFile:
+def parse_bcd_sonde_csv(
+    text_or_bytes: str | bytes, filename: str = "sonde.csv", *, sample_date: date | None = None
+) -> IntakeFile:
     """Lake depth profiles and stream spot readings from a YSI sonde CSV export.
 
     Columns are matched by parameter and unit, in any order, because the YSI software lets the
     operator choose them. Celsius and meters become the workbook's Fahrenheit and feet. A known column
-    with no unit is refused, since guessing a unit would corrupt every reading in it.
+    with no unit is refused, since guessing a unit would corrupt every reading in it. ``sample_date``
+    is for rows that give no date.
     """
     content = text_or_bytes.encode() if isinstance(text_or_bytes, str) else text_or_bytes
     rows = _csv_rows(content)
-    header_index, columns = _sonde_header(rows, filename)
+    header_index, columns = _sonde_header(rows, filename, needs_date=sample_date is None)
     records: list[IntakeRecord] = []
     issues: list[dict[str, Any]] = []
     for index, row in enumerate(rows[header_index + 1 :], start=header_index + 2):
@@ -453,12 +517,14 @@ def parse_bcd_sonde_csv(text_or_bytes: str | bytes, filename: str = "sonde.csv")
             name: row[position].strip() if position < len(row) else ""
             for name, (position, _) in columns.items()
         }
-        if not any(cells.values()):
-            continue
+        typed_date = cells.get("date", "")
+        if not typed_date and not any(cells.get(name) for name in _SONDE_MEASURES):
+            continue  # the portal's templates pre-fill sites and depths
         source_ref = f"{filename}!row {index}"
         site = workbook_site(cells["site"])
-        when = cell_date(cells["date"])
-        if site is None or when is None:
+        when = cell_date(typed_date)
+        day = when.date() if when else None if typed_date else sample_date
+        if site is None or day is None:
             reason = f"unknown site {cells['site']!r}" if site is None else "no usable sample date"
             issues.append({"source_ref": source_ref, "reason": reason})
             continue
@@ -477,7 +543,7 @@ def parse_bcd_sonde_csv(text_or_bytes: str | bytes, filename: str = "sonde.csv")
                 flags.append(f"{name}_date_formatted")
             raw[name] = shown_as_date.isoformat() if shown_as_date else cells[name]
         common: dict[str, Any] = {
-            "sample_date": when.date(),
+            "sample_date": day,
             "row_num": index,
             "source_ref": source_ref,
             "flags": flags,
@@ -508,7 +574,7 @@ def parse_bcd_sonde_csv(text_or_bytes: str | bytes, filename: str = "sonde.csv")
 
 
 def _sonde_header(
-    rows: list[Row], filename: str
+    rows: list[Row], filename: str, *, needs_date: bool
 ) -> tuple[int, dict[str, tuple[int, Callable[[float], float]]]]:
     for index, row in enumerate(rows):
         labels = [_header_words(value) for value in row]
@@ -518,7 +584,7 @@ def _sonde_header(
                 if column.pattern.fullmatch(label):
                     columns.setdefault(column.name, (position, column.convert))
                     break
-        if not {"date", "site"} <= columns.keys():
+        if "site" not in columns or (needs_date and "date" not in columns):
             continue
         vague = [str(row[i]) for i, label in enumerate(labels) if _NEEDS_UNIT.fullmatch(label)]
         if vague:
