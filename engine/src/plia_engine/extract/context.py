@@ -230,6 +230,7 @@ def extract_miscellaneous(sheet: Sheet) -> dict[str, Any]:
                 "site": sheet.label(f"H{r}"),
                 "latitude_raw": sheet.text(f"I{r}"),
                 "longitude_raw": sheet.text(f"J{r}"),
+                "source_ref": sheet.source(f"I{r}:J{r}"),
             }
             for r in range(12, 34)
             if sheet.label(f"H{r}")

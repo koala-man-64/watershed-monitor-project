@@ -7,8 +7,9 @@ import dataclasses
 import hashlib
 import json
 import shutil
+import sys
 import tempfile
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
@@ -17,6 +18,7 @@ from pydantic import BaseModel
 
 from .bake import bake
 from .brief import build_release_facts, generate_release_brief, verify_brief_citations
+from .contracts import FlowRainRecord
 from .correlations import analyze_two_tracer_mixing_and_redox, compute_fdr_correlation_matrix
 from .db import (
     Base,
@@ -27,11 +29,13 @@ from .db import (
     publish_batch,
     seed_reference_data,
 )
+from .db.seed import RIVER_SLUG
 from .exports import export_compliance_pdf, export_macro_free_xlsx
 from .extract import extract_workbook
 from .hydrology import (
     build_tributary_ratings,
     compute_api,
+    extend_flow_rain,
     route_storm_samples,
     separate_hydrograph_canale,
     separate_hydrograph_eckhardt,
@@ -48,12 +52,18 @@ from .models import (
 from .parallel_run import run_freeze_at_eol_drill, run_parallel_parity_audit
 from .remediate import remediate_workbook
 from .septage import build_foia_checklist, run_septic_recalibration_sensitivity
+from .stations import station_list, station_positions
 from .trends import (
     compute_annual_averages,
     compute_long_term_trends,
     compute_moving_averages,
     summarize_annual_averages,
 )
+
+#: Carries daily flow and rain on from the workbook's last day: ``extend_flow_rain``, or a stand-in.
+FlowExtender = Callable[
+    [Sequence[FlowRainRecord], date], tuple[list[FlowRainRecord], dict[str, dict[str, Any]]]
+]
 
 
 def _json_default(obj: Any) -> Any:
@@ -71,7 +81,9 @@ def _json_default(obj: Any) -> Any:
 
 
 def _write_json(path: Path, payload: Any) -> dict[str, Any]:
-    raw = json.dumps(payload, default=_json_default, indent=2, sort_keys=True).encode("utf-8")
+    raw = json.dumps(
+        payload, default=_json_default, separators=(",", ":"), sort_keys=True
+    ).encode("utf-8")
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(raw)
     return {
@@ -100,8 +112,13 @@ def build_portal_bundle(
     dataset_version: str = "2026.12.04-p1",
     generated_at: datetime | None = None,
     include_freeze_drill: bool = True,
+    extend_flow: FlowExtender | None = None,
 ) -> dict[str, Any]:
-    """Run every Program 1 engine on the workbook and write a self-contained static web bundle."""
+    """Run every Program 1 engine on the workbook and write a self-contained static web bundle.
+
+    With ``extend_flow`` the daily flow and rain run on to the build date. Without it the bundle
+    holds the workbook and nothing else, which is what makes two builds comparable.
+    """
     ts = generated_at or datetime.now(UTC)
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -110,6 +127,11 @@ def build_portal_bundle(
 
     extract = extract_workbook(primary_workbook)
     dataset = remediate_workbook(extract, dataset_version=dataset_version, generated_at=ts)
+    workbook_flow_days = len(dataset.extract.flow_rain)
+    live_feeds: dict[str, dict[str, Any]] | None = None
+    if extend_flow is not None:
+        dataset.extract.flow_rain, live_feeds = extend_flow(dataset.extract.flow_rain, ts.date())
+    stations = station_list(dataset)
 
     # 1. Overview & Grounded AI Brief
     facts = build_release_facts(dataset)
@@ -145,21 +167,7 @@ def build_portal_bundle(
     streams_payload = {
         "stream_chemistry": dataset.extract.stream_chemistry,
         "stream_probe": dataset.extract.stream_probe,
-        "longitudinal_order": [
-            "M 665",
-            "Reynolds",
-            "Burnt Mill",
-            "Stone",
-            "Vet's",
-            "Haze",
-            "Carter",
-            "Pioneer",
-            "USGS",
-            "Dead",
-            "Collison",
-            "Ind Hill",
-            "Bilxer Creek",
-        ],
+        "longitudinal_order": [s["site"] for s in stations if s["waterbody"] == RIVER_SLUG],
     }
 
     # 4. Hydrology, Event Separation, Storms & 14 Trib Rating Curves
@@ -184,6 +192,7 @@ def build_portal_bundle(
     hydrology_payload = {
         "flow_rain_recent": recent_flows,
         "flow_rain_total_days": len(flow_records),
+        "live_feeds": live_feeds,
         "api_recent": [row for row in api_series if str(row.get("date", "")) >= "2016-01-01"],
         "canale_separation": canale_sep,
         "eckhardt_separation": eckhardt_sep,
@@ -286,7 +295,10 @@ def build_portal_bundle(
             session.commit()
 
             baked_dir = tmp_dir / "baked"
-            bake_result = bake(session, baked_dir, dataset_version=dataset_version)
+            positions = station_positions(dataset)
+            bake_result = bake(
+                session, baked_dir, dataset_version=dataset_version, positions=positions
+            )
             for art in bake_result.manifest.artifacts:
                 src = baked_dir / art.relative_path
                 if art.name == "wqx3_results" and src.exists():
@@ -296,7 +308,9 @@ def build_portal_bundle(
 
             if include_freeze_drill:
                 freeze_dir = tmp_dir / "freeze_archive"
-                freeze_report = run_freeze_at_eol_drill(session, baked_dir, freeze_dir)
+                freeze_report = run_freeze_at_eol_drill(
+                    session, baked_dir, freeze_dir, positions=positions
+                )
                 # Strip local temp paths from public report
                 freeze_report = _sanitize_paths(freeze_report)
         engine.dispose()
@@ -319,6 +333,7 @@ def build_portal_bundle(
         "models.json": models_payload,
         "science.json": science_payload,
         "governance.json": governance_payload,
+        "stations.json": stations,
     }
 
     artifacts: list[dict[str, Any]] = []
@@ -352,6 +367,7 @@ def build_portal_bundle(
             "stream_chemistry": len(dataset.extract.stream_chemistry),
             "stream_probe": len(dataset.extract.stream_probe),
             "flow_rain_days": len(dataset.extract.flow_rain),
+            "flow_rain_days_from_workbook": workbook_flow_days,
             "storm_samples": len(storm_routing.samples),
         },
         "artifacts": artifacts,
@@ -387,14 +403,24 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--out", type=Path, required=True, help="Output directory for portal bundle")
     parser.add_argument("--parallel", type=Path, nargs="*", default=[], help="Workbooks for 3-cycle parallel run")
     parser.add_argument("--version", default="2026.12.04-p1", help="Dataset version tag")
+    parser.add_argument(
+        "--offline", action="store_true", help="Stop flow and rain where the workbook stops"
+    )
     args = parser.parse_args(argv)
     manifest = build_portal_bundle(
         args.workbook,
         args.out,
         parallel_workbooks=args.parallel or [args.workbook],
         dataset_version=args.version,
+        extend_flow=None if args.offline else extend_flow_rain,
     )
     print(json.dumps(manifest["counts"], indent=2))
+    hydrology = json.loads((args.out / "hydrology.json").read_text(encoding="utf-8"))
+    for name, feed in (hydrology["live_feeds"] or {}).items():
+        if feed["error"]:
+            print(f"No {name} after the workbook's last day: {feed['error']}", file=sys.stderr)
+        else:
+            print(f"{name}: {feed['days']} days added, to {feed['last_day']}, {feed['source']}")
     return 0
 
 

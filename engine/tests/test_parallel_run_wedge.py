@@ -50,6 +50,7 @@ from plia_engine.parallel_run import (
     verifier,
     verify_exit_archive,
 )
+from plia_engine.stations import StationPosition
 from plia_engine.wedge import PRESETS, crosswalk_to_wqx
 
 REPOSITORY = Path(__file__).resolve().parents[2]
@@ -254,6 +255,27 @@ def test_typed_annual_mean_the_samples_do_not_support_is_raised(snapshots: dict[
     assert "OPEN-ANNUAL-MEANS" in [item["id"] for item in report["signoff"]["items"]]
 
 
+def test_model_judged_against_a_mean_the_samples_do_not_support_is_raised(
+    snapshots: dict[str, Any],
+) -> None:
+    def raised() -> list[dict[str, Any]]:
+        cycle = run_parallel_parity_audit([Path("june.xlsm")])["cycles"][0]
+        by_id = {d["id"]: d for d in cycle["open_differences"]}
+        return by_id.get("OPEN-MODEL-OBSERVED", {"items": []})["items"]
+
+    assert raised() == []  # 8.0 and 9.0 are the means of the samples
+    snapshots["june.xlsm"].lake_tp_model[0].observed_tp = 7.94
+    assert raised() == [
+        {
+            "year": 2025,
+            "site": "Platte Lake",
+            "workbook": 7.94,
+            "mean_of_samples": 8.0,
+            "samples": 1,
+        }
+    ]
+
+
 def test_history_reports_silent_edits_between_snapshots(snapshots: dict[str, Any]) -> None:
     paths = [Path("june.xlsm"), Path("december.xlsm")]
     (history,) = run_parallel_parity_audit(paths)["history"]
@@ -325,8 +347,14 @@ def test_real_three_cycle_parallel_run() -> None:
         ]
         assert {d["id"]: len(d["items"]) for d in cycle["open_differences"]} == {
             "OPEN-ANNUAL-MEANS": 27,
+            "OPEN-MODEL-OBSERVED": 2,
             "OPEN-ATTAINMENT": 6,
         }
+        observed = next(d for d in cycle["open_differences"] if d["id"] == "OPEN-MODEL-OBSERVED")
+        assert [(i["year"], i["workbook"], i["samples"]) for i in observed["items"]] == [
+            (2008, 7.94, 21),
+            (2009, 7.78, 19),
+        ]
     # Cycle 3: the lab file against the 13 values PLIA typed, and Excel's own F774.
     assert len(lab["entered_values"]) == 13
     assert lab["volume_weighted_tp"]["workbook"] == 8.45153380321398
@@ -429,6 +457,23 @@ def test_drill_fails_when_the_baked_site_is_out_of_date(session: Session, tmp_pa
     drill = run_freeze_at_eol_drill(session, tmp_path / "baked", tmp_path / "archive")
     assert drill["passed"] is False
     assert [name for name, ok in drill["checks"].items() if not ok] == ["baked_site_is_current"]
+
+
+def test_drill_exports_the_positions_the_site_was_baked_with(
+    session: Session, tmp_path: Path
+) -> None:
+    positions = {"PLIA-STONE": StationPosition(44.75, -86.0125, "UNKWN", "Miscellaneous!I13:J13")}
+    bake(session, tmp_path / "baked", "v1", positions=positions)
+    drill = run_freeze_at_eol_drill(
+        session, tmp_path / "baked", tmp_path / "archive", positions=positions
+    )
+    assert drill["passed"] is True, drill
+    export = tmp_path / "archive" / "exports" / "wqx3_results.csv"
+    with export.open(encoding="utf-8", newline="") as file:
+        placed = {
+            row["Location_Identifier"]: row["Location_Latitude"] for row in csv.DictReader(file)
+        }
+    assert placed["PLIA-STONE"] == "44.75"
 
 
 def test_archive_check_finds_damage(session: Session, tmp_path: Path) -> None:

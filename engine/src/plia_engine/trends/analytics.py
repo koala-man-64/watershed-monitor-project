@@ -10,7 +10,7 @@ import calendar
 from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 from datetime import date, timedelta
-from math import isclose
+from math import fsum, isclose
 from statistics import fmean, stdev
 from typing import Any
 
@@ -86,27 +86,42 @@ def compute_annual_averages(dataset: RemediatedDataset) -> list[dict[str, Any]]:
     * ``stream_tp_by_site`` holds measured annual means only. ``None`` means not monitored. Where
       the workbook fills such a year with an average of other years, that figure moves to
       ``stream_tp_modeled_fill`` and a flag states how far it is from the measured mean.
+    * ``attainment`` is worked out from the lake samples over the days they cover. The workbook's own
+      figure stays in ``pct_attainment``; it divides by 365 even while the year is running.
     * ``usgs_flow_cfs`` is recomputed from the daily record, so cells for days that do not exist
       (day 366 of 2025 holds a 0) no longer dilute it.
+    * ``rain_in`` is the workbook's yearly total. Where it has none yet, it is the sum of the daily
+      record so far, and ``rain_days`` says how many days that is.
+    * ``partial_year`` marks the year the latest lake sample falls in: its totals are still growing.
     * ``stream_sample_means`` recomputes each mean from Stream Chemistry. Where it disagrees with
       the workbook's typed value the row is flagged, not overwritten: which of the two is right is
       a question for the analyst.
     """
     samples = {site: _by_year(points) for site, points in stream_tp_series(dataset).items()}
-    daily_flow = defaultdict(list)
+    daily_flow, daily_rain = defaultdict(list), defaultdict(list)
     for r in dataset.extract.flow_rain:
         if r.usgs_flow_cfs:  # the Platte River never stops, so a 0 is an empty slot
             daily_flow[r.record_date.year].append(r.usgs_flow_cfs)
+        if r.rain_avg_in is not None:
+            daily_rain[r.record_date.year].append(r.rain_avg_in)
     records = sorted(dataset.extract.annual_averages, key=lambda r: r.year)
     site_means = _measured_site_means(records)
-    return [_annual_row(r, samples, daily_flow.get(r.year, []), site_means) for r in records]
+    lake = lake_series(dataset, "vol_wt_tp")
+    return [
+        _annual_row(
+            r, samples, daily_flow.get(r.year, []), daily_rain.get(r.year, []), site_means, lake
+        )
+        for r in records
+    ]
 
 
 def _annual_row(
     record: AnnualAverageRecord,
     samples: Mapping[str, Mapping[int, list[float]]],
     flows: list[float],
+    rain: list[float],
     site_means: Mapping[str, float],
+    lake: Sequence[Observation],
 ) -> dict[str, Any]:
     flags: list[dict[str, Any]] = []
     measured: dict[str, float | None] = {}
@@ -145,10 +160,13 @@ def _annual_row(
                 "n_days": len(flows),
             }
         )
+    first_day, last_day = date(record.year, 1, 1), date(record.year, 12, 31)
     return {
         "year": record.year,
+        "partial_year": bool(lake) and first_day <= lake[-1].day < last_day,
         "lake_tp": record.lake_tp,
         "pct_attainment": record.pct_attainment,
+        "attainment": interpolated_attainment(lake, first_day, last_day),
         "sediment_release": record.sediment_release,
         "lake_loss_rate": record.lake_loss_rate,
         "stream_tp_by_site": measured,
@@ -158,7 +176,8 @@ def _annual_row(
         "usgs_flow_cfs": workbook_flow if flow is None else flow,
         "usgs_flow_days": len(flows),
         "usgs_flow_complete": len(flows) == 365 + calendar.isleap(record.year),
-        "rain_in": record.rain_in,
+        "rain_in": fsum(rain) if record.rain_in is None and rain else record.rain_in,
+        "rain_days": len(rain),
         "total_load_kg": record.total_load_kg,
         "subbasin_loads": dict(record.subbasin_loads),
         "flags": flags,
@@ -202,16 +221,21 @@ _SUMMARY_COLUMNS = (
     "usgs_flow_cfs",
     "rain_in",
 )
+_GROWS_ALL_YEAR = {"usgs_flow_cfs", "rain_in"}
 
 
 def summarize_annual_averages(dataset: RemediatedDataset) -> dict[str, dict[str, Any]]:
     """Min, max, mean and SD per column over measured years only.
 
+    Flow and rain leave the running year out: a year without its winter is not a dry year.
     ``sediment_release`` also carries the workbook's own average, cell E43: a typed 204.6 that does
     not follow the annual column it claims to summarize.
     """
     rows = compute_annual_averages(dataset)
-    columns = {name: [row[name] for row in rows] for name in _SUMMARY_COLUMNS}
+    columns = {
+        name: [r[name] for r in rows if not (r["partial_year"] and name in _GROWS_ALL_YEAR)]
+        for name in _SUMMARY_COLUMNS
+    }
     for site in rows[0]["stream_tp_by_site"] if rows else ():
         columns[f"stream_tp_by_site.{site}"] = [row["stream_tp_by_site"].get(site) for row in rows]
     summary: dict[str, dict[str, Any]] = {}

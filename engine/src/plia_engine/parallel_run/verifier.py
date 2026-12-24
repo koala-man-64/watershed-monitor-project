@@ -426,6 +426,22 @@ def _open_differences(extract: WorkbookExtract) -> list[dict[str, Any]]:
                         "days_evaluated": period["days_evaluated"],
                     }
                 )
+    observed, compared_observed = [], 0
+    for record in extract.lake_tp_model:
+        samples = lake.get(record.year)
+        if record.observed_tp is None or not samples:
+            continue
+        compared_observed += 1
+        if not agrees_at_entry_precision(fmean(samples), record.observed_tp):
+            observed.append(
+                {
+                    "year": record.year,
+                    "site": "Platte Lake",
+                    "workbook": record.observed_tp,
+                    "mean_of_samples": fmean(samples),
+                    "samples": len(samples),
+                }
+            )
     found = [
         {
             "id": "OPEN-ANNUAL-MEANS",
@@ -436,6 +452,17 @@ def _open_differences(extract: WorkbookExtract) -> list[dict[str, Any]]:
                 "average to something else. Were they typed before samples were added or changed?"
             ),
             "items": means,
+        },
+        {
+            "id": "OPEN-MODEL-OBSERVED",
+            "title": "Observed lake phosphorus typed into Lake TP Model, not matched by the samples",
+            "compared": compared_observed,
+            "question": (
+                "The model is judged against these typed annual means, and in these years the "
+                "samples in the same workbook average to something else. Which figures should it be "
+                "judged against?"
+            ),
+            "items": observed,
         },
         {
             "id": "OPEN-ATTAINMENT",

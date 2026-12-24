@@ -17,6 +17,7 @@ import hashlib
 import io
 import json
 import shutil
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -28,6 +29,7 @@ from ..bake.wqx_export import wqx3_rows
 from ..contracts import BakedManifest
 from ..db.models import Base
 from ..db.session import create_db_engine
+from ..stations import StationPosition
 
 CHECKSUMS_NAME = "SHA256SUMS"
 RESTORE_NAME = "restore.sql"
@@ -48,13 +50,17 @@ To check that nothing changed, run this in the archive folder:
 
 
 def run_freeze_at_eol_drill(
-    db_session: Session, baked_dir: Path, archive_out_dir: Path
+    db_session: Session,
+    baked_dir: Path,
+    archive_out_dir: Path,
+    *,
+    positions: Mapping[str, StationPosition] | None = None,
 ) -> dict[str, Any]:
     """Export everything to ``archive_out_dir``, then verify that archive from its files alone.
 
     ``passed`` means the exit would lose nothing: the SQL script restores every row, the export and
     the baked site hold the same results the database publishes now, and every checksum matches. The
-    database is only read.
+    database is only read. ``positions`` are the ones the site was baked with.
     """
     source, archive = Path(baked_dir), Path(archive_out_dir)
     if archive.exists() and any(archive.iterdir()):
@@ -64,7 +70,7 @@ def run_freeze_at_eol_drill(
 
     tables = _dump_database(db_session, archive / "database")
     results = public_results(db_session)
-    wqx = _csv_bytes(wqx3_rows(results))
+    wqx = _csv_bytes(wqx3_rows(results, positions))
     (archive / "exports").mkdir()
     (archive / "exports" / "wqx3_results.csv").write_bytes(wqx)
     shutil.copytree(source, archive / "site")

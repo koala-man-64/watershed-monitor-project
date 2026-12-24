@@ -29,8 +29,10 @@ from plia_engine.hydrology import (
     FeedError,
     build_tributary_ratings,
     compute_api,
+    extend_flow_rain,
     fetch_noaa_precip,
     fetch_usgs_04126740,
+    flow_rise,
     predict_constrained,
     predict_ols,
     route_storm_samples,
@@ -38,6 +40,7 @@ from plia_engine.hydrology import (
     separate_hydrograph_canale,
     separate_hydrograph_eckhardt,
 )
+from plia_engine.hydrology.live_feeds import MAX_DOWNLOAD_SECONDS, NOAA_GAUGES, _http_get
 from plia_engine.remediate import remediate_workbook
 from plia_engine.trends.series import stream_tp_series
 
@@ -191,6 +194,84 @@ def test_date_range_is_checked_before_any_request() -> None:
 # --- NOAA ----------------------------------------------------------------------------------------
 
 
+GHCN_HEADER = "ID,DATE,ELEMENT,DATA_VALUE,M_FLAG,Q_FLAG,S_FLAG,OBS_TIME\n"
+
+
+def ghcn_file(station: str, rows: str) -> bytes:
+    """One station's history as NOAA's S3 copy has it, in tenths of a millimetre."""
+    lines = [f"{station},{row}{',' * (6 - row.count(','))}" for row in rows.splitlines()]
+    return (GHCN_HEADER + "\n".join(lines) + "\n").encode()
+
+
+def station_in(url: str) -> str:
+    return url.rsplit("/", 1)[1].removesuffix(".csv")
+
+
+def archive(url: str) -> bytes:
+    station = station_in(url)
+    rows = {
+        "USC00200758": "20251229,PRCP,999\n20251231,SNOW,51\n20251231,PRCP,30\n20260101,PRCP,76",
+        "USC00202984": "20251231,PRCP,152\n20260101,PRCP,3048,,X,7,0800",  # 12 in: failed a check
+        "USW00014850": "20251231,PRCP,0,T,,W\n20260103,PRCP,254",
+    }
+    return ghcn_file(station, rows[station])
+
+
+def test_noaa_archive_is_read_first() -> None:
+    transport = StubTransport(archive)
+    first, second = fetch_noaa_precip(START, END, transport=transport)
+    assert [station_in(url) for url, _ in transport.calls] == list(NOAA_GAUGES.values())
+    # 30, 152 and 0 tenths of a millimetre are 0.12, 0.60 and 0 in. Days outside the range are left
+    # out, and so is the reading that failed NOAA's own check.
+    assert first.record_date == date(2025, 12, 31)
+    assert (first.rain_beulah_in, first.rain_frankfort_in, first.rain_traverse_city_in) == (
+        0.12,
+        0.60,
+        0.0,
+    )
+    assert first.rain_avg_in == pytest.approx(0.24)
+    assert (second.record_date, second.rain_avg_in, second.gauges_reporting) == (
+        date(2026, 1, 1),
+        0.30,
+        1,
+    )
+    assert "GHCN-Daily" in first.source_ref
+
+
+@pytest.mark.parametrize(
+    "broken",
+    [b"", b"<html>Moved</html>", b"a,b\n1,2\n", GHCN_HEADER.encode()]
+    + [ghcn_file("USC00999999", "20260101,PRCP,0"), OSError("404"), TimeoutError("timed out")],
+    ids=["empty", "not a table", "other columns", "no rows", "other station", "missing", "hung"],
+)
+def test_one_unusable_station_file_sends_the_request_to_the_data_service(
+    broken: bytes | Exception,
+) -> None:
+    """Averaging the two gauges that are left would shift every day without a word."""
+
+    def respond(url: str) -> Any:
+        if "ncei.noaa.gov" in url:
+            return [{"DATE": "2026-01-01", "STATION": "USC00200758", "PRCP": "0.10"}]
+        if station_in(url) != "USC00202984":
+            return archive(url)
+        if isinstance(broken, Exception):
+            raise broken
+        return broken
+
+    (record,) = fetch_noaa_precip(START, END, transport=StubTransport(respond))
+    assert (record.record_date, record.rain_avg_in) == (date(2026, 1, 1), 0.10)
+    assert record.source_ref == "NOAA NCEI daily-summaries PRCP"
+
+
+def data_service_only(rows: Any) -> StubTransport:
+    def respond(url: str) -> Any:
+        if "ncei.noaa.gov" not in url:
+            raise OSError("404")
+        return rows
+
+    return StubTransport(respond)
+
+
 def test_noaa_average_uses_the_gauges_that_reported() -> None:
     rows = [
         {"DATE": "2026-01-02", "STATION": "USC00200758", "PRCP": "0.30"},
@@ -200,7 +281,7 @@ def test_noaa_average_uses_the_gauges_that_reported() -> None:
         {"DATE": "2026-01-02", "STATION": "USC00202984", "PRCP": None},
         {"DATE": "2026-01-03", "STATION": "USW00014850"},
     ]
-    transport = StubTransport(lambda url: rows)
+    transport = data_service_only(rows)
     first, second = fetch_noaa_precip(START, END, transport=transport)
     assert first.rain_avg_in == pytest.approx(0.30)
     assert (first.rain_beulah_in, first.rain_frankfort_in, first.rain_traverse_city_in) == (
@@ -209,7 +290,7 @@ def test_noaa_average_uses_the_gauges_that_reported() -> None:
         0.60,
     )
     assert (second.rain_avg_in, second.gauges_reporting) == (0.30, 1)  # not 0.30 / 3
-    query = parse_qs(urlsplit(transport.calls[0][0]).query)
+    query = parse_qs(urlsplit(transport.calls[-1][0]).query)
     assert query["stations"] == ["USC00200758,USC00202984,USW00014850"]
     assert (query["dataTypes"], query["units"]) == (["PRCP"], ["standard"])
 
@@ -217,7 +298,99 @@ def test_noaa_average_uses_the_gauges_that_reported() -> None:
 def test_noaa_error_is_reported() -> None:
     error = {"errorCode": 400, "errorMessage": "Bad Request"}
     with pytest.raises(FeedError, match="Bad Request"):
-        fetch_noaa_precip(START, END, transport=StubTransport(lambda url: error))
+        fetch_noaa_precip(START, END, transport=data_service_only(error))
+
+
+def test_a_download_that_only_trickles_is_given_up(monkeypatch: pytest.MonkeyPatch) -> None:
+    clock = iter(range(0, 10_000, 14))  # one byte every 14 s never trips a 15 s socket timeout
+
+    class Trickle:
+        def __enter__(self) -> Trickle:
+            return self
+
+        def __exit__(self, *_: object) -> None: ...
+
+        def read1(self, _: int) -> bytes:
+            return b"x"
+
+    monkeypatch.setattr("urllib.request.urlopen", lambda request, timeout: Trickle())
+    monkeypatch.setattr("time.monotonic", lambda: next(clock))
+    with pytest.raises(TimeoutError, match=f"after {MAX_DOWNLOAD_SECONDS} s"):
+        _http_get("https://example.org/", 15)
+    assert next(clock) < 2 * MAX_DOWNLOAD_SECONDS
+
+
+# --- Carrying the workbook's record on -----------------------------------------------------------
+
+WORKBOOK_DAYS = [
+    FlowRainRecord(record_date="2025-12-30", usgs_flow_cfs=113.0, rain_avg_in=0.0, row_num=746),
+    # Rain stops one day before flow.
+    FlowRainRecord(
+        record_date="2025-12-31", usgs_flow_cfs=109.0, row_num=747, source_ref="Flow & Rain!BH747"
+    ),
+]
+
+
+def feeds(url: str) -> Any:
+    if "usgs" in url:
+        return nwis_payload([("2026-01-01", "116", ["P"]), ("2026-01-03", "120", ["P"])])
+    # 1.00 in on a day the workbook has as dry, then 0.30, 0.10 and 0.20 in.
+    rows = "20251230,PRCP,254\n20251231,PRCP,76\n20260101,PRCP,25\n20260102,PRCP,51"
+    return ghcn_file(station_in(url), rows)
+
+
+def test_live_days_carry_on_from_the_last_reading_of_each_series() -> None:
+    transport = StubTransport(feeds)
+    records, report = extend_flow_rain(WORKBOOK_DAYS, date(2026, 1, 3), transport=transport)
+    assert [
+        (r.record_date.isoformat(), r.usgs_flow_cfs, r.rain_avg_in and round(r.rain_avg_in, 9))
+        for r in records
+    ] == [
+        ("2025-12-30", 113.0, 0.0),
+        ("2025-12-31", 109.0, 0.30),
+        ("2026-01-01", 116.0, 0.10),
+        ("2026-01-02", None, 0.20),
+        ("2026-01-03", 120.0, None),
+    ]
+    flow_query = parse_qs(urlsplit(transport.calls[0][0]).query)
+    assert (flow_query["startDT"], flow_query["endDT"]) == (["2026-01-01"], ["2026-01-03"])
+    # Each value still says where it came from.
+    assert (records[1].source_ref, records[1].row_num) == ("Flow & Rain!BH747", 747)
+    assert records[2].source_ref.startswith("USGS NWIS")
+    assert {r.rain_source_ref for r in records[1:4]} == {"NOAA GHCN-Daily PRCP, Amazon S3 copy"}
+    assert report["flow"] == {
+        "first_day": "2026-01-01",
+        "last_day": "2026-01-03",
+        "days": 2,
+        "source": "USGS NWIS USGS:04126740:00060:00003",
+        "error": None,
+    }
+    assert (report["rain"]["days"], report["rain"]["last_day"]) == (3, "2026-01-02")
+    assert len(WORKBOOK_DAYS) == 2 and WORKBOOK_DAYS[1].rain_avg_in is None  # input untouched
+
+
+def test_a_feed_that_hangs_leaves_blanks_and_the_other_still_works() -> None:
+    def respond(url: str) -> Any:
+        if "usgs" not in url:
+            raise TimeoutError("timed out")
+        return feeds(url)
+
+    records, report = extend_flow_rain(
+        WORKBOOK_DAYS, date(2026, 1, 3), transport=StubTransport(respond)
+    )
+    assert [r.usgs_flow_cfs for r in records] == [113.0, 109.0, 116.0, 120.0]
+    assert [r.rain_avg_in for r in records] == [0.0, None, None, None]
+    assert report["flow"]["error"] is None
+    assert report["rain"]["days"] == 0 and "timed out" in report["rain"]["error"]
+
+
+def test_nothing_is_asked_for_when_the_workbook_is_current() -> None:
+    current = [WORKBOOK_DAYS[0]]
+    transport = StubTransport(feeds)
+    records, report = extend_flow_rain(current, date(2025, 12, 30), transport=transport)
+    assert (records, transport.calls) == (current, [])
+    assert {entry["days"] for entry in report.values()} == {0}
+    assert {entry["error"] for entry in report.values()} == {None}
 
 
 # --- Antecedent precipitation --------------------------------------------------------------------
@@ -324,6 +497,29 @@ def test_eckhardt_steady_flow_and_restart_after_a_gap() -> None:
     assert [d.baseflow_cfs for d in gap.days] == pytest.approx([320.0, None, 80.0])
 
 
+def test_flow_rise_by_hand() -> None:
+    before = [100.0, 104.0, 96.0, 100.0]  # mean 100
+    flows = {date(2026, 4, 1) + timedelta(days=i): q for i, q in enumerate([*before, 114.0])}
+    day = date(2026, 4, 5)
+    rise = flow_rise(flows, day)
+    assert rise is not None
+    assert (rise.flow_cfs, rise.before_cfs) == (114.0, 100.0)
+    assert rise.change_pct == pytest.approx(14.0)
+    assert rise.is_storm is False  # the rule is more than 14%, not 14%
+    storm = flow_rise(flows | {day: 114.1}, day)
+    assert storm is not None and storm.is_storm is True
+    # The rule and the hydrograph separation have to agree about every day.
+    labels = separate_hydrograph_canale(flows | {day: 114.1}, samples=[(day, 30.0)])
+    assert labels.samples[0].is_event is True
+
+
+def test_flow_rise_needs_both_the_day_and_the_days_before() -> None:
+    day = date(2026, 4, 5)
+    assert flow_rise({date(2026, 4, 4): 100.0}, day) is None  # no reading that day
+    assert flow_rise({day: 100.0, date(2026, 3, 31): 100.0}, day) is None  # five days before
+    assert flow_rise({day: 100.0, date(2026, 4, 4): None}, day) is None
+
+
 def test_method_toggle_and_validation() -> None:
     flows = [100.0, 100.0, 150.0]
     assert separate_hydrograph(flows) == separate_hydrograph_canale(flows)
@@ -359,6 +555,7 @@ def test_storm_routing_and_event_means() -> None:
         stream("Haze", "2025-06-27", 47.49),
     ]
     flows = {date(2026, 4, 1): 100.0, date(2026, 4, 2): 300.0}
+    flows |= {date(2026, 5, 1) - timedelta(days=i): 120.0 for i in range(4)}
     result = route_storm_samples(records, flows=flows)
     assert [(e.start_date, e.end_date) for e in result.events] == [
         (date(2025, 6, 27), date(2025, 6, 27)),
@@ -369,8 +566,15 @@ def test_storm_routing_and_event_means() -> None:
     assert (carter.site, carter.event_mean_ug_l, carter.n_samples) == ("Carter", 26.0, 1)
     assert haze.event_mean_ug_l == pytest.approx((30 * 100 + 60 * 300) / 400)
     assert (haze.basis, haze.peak_ug_l) == ("flow_weighted", 60.0)
-    assert result.events[2].sites[0].basis == "arithmetic"
+    assert result.events[2].sites[0].event_mean_ug_l == pytest.approx(40.0)
     assert (result.routine_samples, result.samples_after_sheet_cutoff) == (1, 4)
+    # A sample is listed for its phosphorus. Whether the river was in storm is a separate fact.
+    assert [(s.sample_date, s.is_event) for s in result.samples if s.site == "Haze"] == [
+        (date(2025, 6, 27), None),
+        (date(2026, 4, 1), None),
+        (date(2026, 4, 2), True),
+        (date(2026, 5, 1), False),
+    ]
 
     unweighted = route_storm_samples(records).events[1].sites[1]
     assert (unweighted.event_mean_ug_l, unweighted.basis) == (45.0, "arithmetic")
