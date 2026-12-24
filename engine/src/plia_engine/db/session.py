@@ -15,8 +15,8 @@ def get_database_url() -> str:
     url = os.environ.get("DATABASE_URL")
     if not url:
         raise RuntimeError(
-            "DATABASE_URL is not set. For the docker-compose database use "
-            "postgresql://nmwc:nmwc_dev@localhost:55432/nmwc"
+            "DATABASE_URL is not set. Export DATABASE_URL pointing at your local "
+            "docker-compose PostGIS service (localhost port 55432, database nmwc)."
         )
     return url
 
