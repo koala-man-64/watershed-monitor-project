@@ -1,5 +1,3 @@
-/* eslint-env jest */
-/* eslint-disable react/prop-types */
 import React from "react";
 import { render, waitFor } from "@testing-library/react";
 import AzureMapsBaseLayer from "./AzureMapsBaseLayer";
@@ -8,35 +6,35 @@ import { createAzureMapsTileLayer } from "./createAzureMapsTileLayer";
 import { trackEvent, trackException } from "../utils/telemetry";
 import { DEFAULT_AZURE_MAPS_TILESET_ID } from "./azureMapsTilesets";
 
-const mockRemoveLayer = jest.fn();
+const mockRemoveLayer = vi.fn();
 const mockMap = { removeLayer: mockRemoveLayer };
 
-jest.mock("react-leaflet", () => ({
+vi.mock("react-leaflet", () => ({
   useMap: () => mockMap,
 }));
 
 const mockLayer = {
-  addTo: jest.fn(),
-  on: jest.fn(),
-  off: jest.fn(),
+  addTo: vi.fn(),
+  on: vi.fn(),
+  off: vi.fn(),
 };
 
-jest.mock("./azureMapsToken", () => ({
-  getAzureMapsAuthBundle: jest.fn(),
+vi.mock("./azureMapsToken", () => ({
+  getAzureMapsAuthBundle: vi.fn(),
 }));
 
-jest.mock("./createAzureMapsTileLayer", () => ({
-  createAzureMapsTileLayer: jest.fn(),
+vi.mock("./createAzureMapsTileLayer", () => ({
+  createAzureMapsTileLayer: vi.fn(),
 }));
 
-jest.mock("../utils/telemetry", () => ({
-  trackEvent: jest.fn(),
-  trackException: jest.fn(),
+vi.mock("../utils/telemetry", () => ({
+  trackEvent: vi.fn(),
+  trackException: vi.fn(),
 }));
 
 describe("AzureMapsBaseLayer", () => {
   beforeEach(() => {
-    jest.clearAllMocks();
+    vi.clearAllMocks();
     createAzureMapsTileLayer.mockReturnValue(mockLayer);
     getAzureMapsAuthBundle.mockResolvedValue({
       clientId: "maps-client-id",
@@ -46,7 +44,7 @@ describe("AzureMapsBaseLayer", () => {
   });
 
   test("creates an Azure Maps layer with cached auth bundle access", async () => {
-    const onStatusChange = jest.fn();
+    const onStatusChange = vi.fn();
 
     render(
       <AzureMapsBaseLayer
@@ -88,7 +86,7 @@ describe("AzureMapsBaseLayer", () => {
   });
 
   test("reports initialization failures", async () => {
-    const onStatusChange = jest.fn();
+    const onStatusChange = vi.fn();
     const failure = new Error("no token");
     getAzureMapsAuthBundle.mockRejectedValue(failure);
 

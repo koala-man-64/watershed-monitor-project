@@ -1,4 +1,3 @@
-/* eslint-env jest */
 import {
   initializeTelemetry,
   isTelemetryEnabled,
@@ -25,9 +24,9 @@ describe("telemetry", () => {
 
   it("forwards to a registered sink with stringified properties", () => {
     const sink = {
-      trackEvent: jest.fn(),
-      trackException: jest.fn(),
-      trackMetric: jest.fn(),
+      trackEvent: vi.fn(),
+      trackException: vi.fn(),
+      trackMetric: vi.fn(),
     };
     registerTelemetrySink(sink);
 
@@ -55,7 +54,7 @@ describe("telemetry", () => {
   });
 
   it("wraps a non-Error value before reporting it", () => {
-    const sink = { trackException: jest.fn() };
+    const sink = { trackException: vi.fn() };
     registerTelemetrySink(sink);
 
     expect(trackException("plain string failure")).toBe(true);
@@ -65,7 +64,7 @@ describe("telemetry", () => {
   });
 
   it("drops web vitals that carry no finite value", () => {
-    const sink = { trackMetric: jest.fn() };
+    const sink = { trackMetric: vi.fn() };
     registerTelemetrySink(sink);
 
     expect(trackWebVital({ name: "CLS", value: Number.NaN })).toBe(false);
@@ -81,7 +80,7 @@ describe("telemetry", () => {
   });
 
   it("stops forwarding once the sink is cleared", () => {
-    const sink = { trackEvent: jest.fn() };
+    const sink = { trackEvent: vi.fn() };
     registerTelemetrySink(sink);
     expect(trackEvent("first")).toBe(true);
 

@@ -1,4 +1,3 @@
-/* eslint-env jest */
 import {
   AZURE_MAPS_AUTH_BUNDLE_STORAGE_KEY,
   getAzureMapsAuthBundle,
@@ -6,9 +5,9 @@ import {
   resetAzureMapsTokenCacheForTests,
 } from "./azureMapsToken";
 
-jest.mock("../utils/telemetry", () => ({
-  trackEvent: jest.fn(),
-  trackException: jest.fn(),
+vi.mock("../utils/telemetry", () => ({
+  trackEvent: vi.fn(),
+  trackException: vi.fn(),
 }));
 
 describe("azureMapsToken", () => {
@@ -17,7 +16,7 @@ describe("azureMapsToken", () => {
   });
 
   test("returns cached bundles that are still fresh", async () => {
-    const fetchImpl = jest
+    const fetchImpl = vi
       .fn()
       .mockResolvedValueOnce({
         ok: true,
@@ -45,7 +44,7 @@ describe("azureMapsToken", () => {
 
   test("deduplicates concurrent token requests", async () => {
     let resolveFetch;
-    const fetchImpl = jest.fn(
+    const fetchImpl = vi.fn(
       () =>
         new Promise((resolve) => {
           resolveFetch = resolve;
@@ -80,7 +79,7 @@ describe("azureMapsToken", () => {
       })
     );
 
-    await expect(getAzureMapsAuthBundle({ fetchImpl: jest.fn() })).resolves.toEqual({
+    await expect(getAzureMapsAuthBundle({ fetchImpl: vi.fn() })).resolves.toEqual({
       token: "persisted-token",
       clientId: "persisted-client",
       expiresOnUtc: "2099-01-01T00:30:00Z",

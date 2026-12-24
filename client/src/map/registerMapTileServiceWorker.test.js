@@ -1,12 +1,11 @@
 import { registerMapTileServiceWorker } from "./registerMapTileServiceWorker";
 import { trackException } from "../utils/telemetry";
 
-jest.mock("../utils/telemetry", () => ({
-  trackException: jest.fn(),
+vi.mock("../utils/telemetry", () => ({
+  trackException: vi.fn(),
 }));
 
 describe("registerMapTileServiceWorker", () => {
-  const originalEnv = { ...process.env };
   const originalNavigator = global.navigator;
   const originalLocation = global.location;
 
@@ -19,22 +18,20 @@ describe("registerMapTileServiceWorker", () => {
   }
 
   beforeEach(() => {
-    jest.clearAllMocks();
-    process.env = { ...originalEnv };
+    vi.clearAllMocks();
     setGlobalValue("location", { origin: "https://example.test" });
   });
 
   afterAll(() => {
-    process.env = originalEnv;
     setGlobalValue("navigator", originalNavigator);
     setGlobalValue("location", originalLocation);
   });
 
   test("does nothing in tests", async () => {
-    process.env.NODE_ENV = "test";
+    vi.stubEnv("MODE", "test");
     setGlobalValue("navigator", {
       serviceWorker: {
-        register: jest.fn(),
+        register: vi.fn(),
       },
     });
 
@@ -43,11 +40,11 @@ describe("registerMapTileServiceWorker", () => {
   });
 
   test("registers the service worker in development", async () => {
-    process.env.NODE_ENV = "development";
+    vi.stubEnv("MODE", "development");
     const registration = { scope: "https://example.test/" };
     setGlobalValue("navigator", {
       serviceWorker: {
-        register: jest.fn().mockResolvedValue(registration),
+        register: vi.fn().mockResolvedValue(registration),
       },
     });
 
@@ -58,12 +55,12 @@ describe("registerMapTileServiceWorker", () => {
   });
 
   test("registers the service worker in production", async () => {
-    process.env.NODE_ENV = "production";
-    process.env.PUBLIC_URL = "/nwmiws";
+    vi.stubEnv("MODE", "production");
+    vi.stubEnv("BASE_URL", "/nwmiws/");
     const registration = { scope: "https://example.test/nwmiws/" };
     setGlobalValue("navigator", {
       serviceWorker: {
-        register: jest.fn().mockResolvedValue(registration),
+        register: vi.fn().mockResolvedValue(registration),
       },
     });
 
@@ -74,11 +71,11 @@ describe("registerMapTileServiceWorker", () => {
   });
 
   test("swallows registration failures after tracking them", async () => {
-    process.env.NODE_ENV = "production";
+    vi.stubEnv("MODE", "production");
     const failure = new Error("register failed");
     setGlobalValue("navigator", {
       serviceWorker: {
-        register: jest.fn().mockRejectedValue(failure),
+        register: vi.fn().mockRejectedValue(failure),
       },
     });
 

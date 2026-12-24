@@ -4,32 +4,32 @@ import Papa from "papaparse";
 import MapPanel from "./MapPanel";
 import { fetchCachedCsvText } from "./utils/csvCache";
 
-const mockAzureMapsBaseLayer = jest.fn(() => null);
-const mockMapTileWarmController = jest.fn(() => null);
-const mockMapContainer = jest.fn();
+const mockAzureMapsBaseLayer = vi.fn(() => null);
+const mockMapTileWarmController = vi.fn(() => null);
+const mockMapContainer = vi.fn();
 
-jest.mock("./map/AzureMapsBaseLayer", () => ({
-  __esModule: true,
+vi.mock("./map/AzureMapsBaseLayer", () => ({
   default: (props) => mockAzureMapsBaseLayer(props),
 }));
 
-jest.mock("./map/MapTileWarmController", () => ({
-  __esModule: true,
+vi.mock("./map/MapTileWarmController", () => ({
   default: (props) => mockMapTileWarmController(props),
 }));
 
-jest.mock("./utils/csvCache", () => ({
-  fetchCachedCsvText: jest.fn(),
+vi.mock("./utils/csvCache", () => ({
+  fetchCachedCsvText: vi.fn(),
 }));
 
-jest.mock("papaparse", () => ({
-  parse: jest.fn((_csvText, options) => {
-    options.complete({ data: [] });
-  }),
+vi.mock("papaparse", () => ({
+  default: {
+    parse: vi.fn((_csvText, options) => {
+      options.complete({ data: [] });
+    }),
+  },
 }));
 
-jest.mock("react-leaflet", () => {
-  const ReactModule = require("react");
+vi.mock("react-leaflet", async () => {
+  const ReactModule = await import("react");
 
   return {
     MapContainer: ({ children, ...props }) => {
@@ -45,10 +45,10 @@ jest.mock("react-leaflet", () => {
   };
 });
 
-jest.mock("leaflet", () => {
+vi.mock("leaflet", () => {
   const DefaultIcon = function DefaultIcon() {};
   DefaultIcon.prototype = {};
-  DefaultIcon.mergeOptions = jest.fn();
+  DefaultIcon.mergeOptions = vi.fn();
 
   function Icon(options) {
     this.options = options;
@@ -57,7 +57,6 @@ jest.mock("leaflet", () => {
   Icon.Default = DefaultIcon;
 
   return {
-    __esModule: true,
     default: {
       Icon,
     },
@@ -66,12 +65,12 @@ jest.mock("leaflet", () => {
 
 describe("MapPanel", () => {
   beforeEach(() => {
-    jest.clearAllMocks();
+    vi.clearAllMocks();
     fetchCachedCsvText.mockResolvedValue("");
   });
 
   test("uses the fixed road tileset without rendering a selector", async () => {
-    render(<MapPanel selectedSites={[]} onMarkerClick={jest.fn()} />);
+    render(<MapPanel selectedSites={[]} onMarkerClick={vi.fn()} />);
 
     expect(screen.queryByLabelText("Basemap")).not.toBeInTheDocument();
 
@@ -109,7 +108,7 @@ describe("MapPanel", () => {
     render(
       <MapPanel
         selectedSites={[]}
-        onMarkerClick={jest.fn()}
+        onMarkerClick={vi.fn()}
         measuredSites={new Set(["Platte Lake (Big Platte)"])}
       />
     );
@@ -131,7 +130,7 @@ describe("MapPanel", () => {
       });
     });
 
-    render(<MapPanel selectedSites={[]} onMarkerClick={jest.fn()} />);
+    render(<MapPanel selectedSites={[]} onMarkerClick={vi.fn()} />);
 
     await waitFor(() => {
       expect(screen.getByText("Platte Lake (Big Platte)")).toBeInTheDocument();
@@ -142,7 +141,7 @@ describe("MapPanel", () => {
   });
 
   test("does not constrain panning with max bounds", () => {
-    render(<MapPanel selectedSites={[]} onMarkerClick={jest.fn()} />);
+    render(<MapPanel selectedSites={[]} onMarkerClick={vi.fn()} />);
 
     const mapContainerProps = mockMapContainer.mock.calls.at(-1)?.[0];
     expect(mapContainerProps).toEqual(

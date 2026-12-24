@@ -1,5 +1,3 @@
-/* eslint-env jest */
-/* eslint-env node */
 import fs from "fs";
 import path from "path";
 import Papa from "papaparse";

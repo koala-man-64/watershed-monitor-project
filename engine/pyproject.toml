@@ -31,6 +31,9 @@ where = ["src"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]
+markers = [
+    "integration: tests requiring a live PostgreSQL/PostGIS database",
+]
 
 [tool.ruff]
 line-length = 100

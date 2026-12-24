@@ -1,0 +1,91 @@
+.data-table {
+  position: relative;
+  color: var(--color-secondary);
+  font-size: var(--font-size-base);
+}
+
+.data-table-scroll {
+  overflow-x: auto;
+  border: 1px solid var(--color-border);
+  background: var(--color-panel-bg);
+}
+
+.data-table table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.data-table caption {
+  padding: 8px 12px;
+  color: var(--color-primary);
+  font-weight: 700;
+  text-align: left;
+}
+
+.data-table th,
+.data-table td {
+  padding: 8px 12px;
+  border-top: 1px solid var(--color-border);
+  text-align: left;
+}
+
+.data-table thead th {
+  background: var(--color-bg);
+  color: var(--color-primary);
+  white-space: nowrap;
+}
+
+.data-table tbody th {
+  font-weight: 700;
+}
+
+.data-table .data-table-end {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.data-table th button {
+  min-height: 24px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.data-table-sort-icon {
+  display: inline-block;
+  width: 1em;
+  margin-left: 6px;
+  text-align: center;
+}
+
+.data-table-download {
+  min-height: 32px;
+  margin-bottom: 8px;
+  padding: 4px 12px;
+  border: 1px solid var(--color-secondary);
+  border-radius: 4px;
+  background: var(--color-panel-bg);
+  color: var(--color-primary);
+  font: inherit;
+  cursor: pointer;
+}
+
+.data-table th button:focus-visible,
+.data-table-download:focus-visible,
+.data-table-scroll:focus-visible {
+  outline: 3px solid var(--color-secondary);
+  outline-offset: 2px;
+}
+
+.data-table-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

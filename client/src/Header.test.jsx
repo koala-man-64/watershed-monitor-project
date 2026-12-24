@@ -1,31 +1,12 @@
-/* eslint-env jest */
-/* eslint-disable react/prop-types */
 import React from "react";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import Header from "./Header";
 
-jest.mock(
-  "react-router-dom",
-  () => {
-    const React = require("react");
-
-    return {
-      MemoryRouter: ({ children }) => <>{children}</>,
-      Link: ({ children, to = "/", ...props }) => (
-        <a href={to} {...props}>
-          {children}
-        </a>
-      ),
-    };
-  },
-  { virtual: true }
-);
-
 describe("Header", () => {
   it("shows the shared contact details in the contact dialog", () => {
     render(
-      <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+      <MemoryRouter>
         <Header />
       </MemoryRouter>
     );
@@ -43,7 +24,7 @@ describe("Header", () => {
 
   it("does not publish an individual name, phone number, or email address", () => {
     render(
-      <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+      <MemoryRouter>
         <Header />
       </MemoryRouter>
     );
@@ -58,7 +39,7 @@ describe("Header", () => {
 
   it("opens the placeholder audio instructions dialog", () => {
     render(
-      <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+      <MemoryRouter>
         <Header />
       </MemoryRouter>
     );

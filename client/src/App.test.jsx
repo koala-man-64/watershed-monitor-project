@@ -1,33 +1,9 @@
-/* eslint-env jest */
-/* eslint-disable react/prop-types */
 import React from "react";
 import { fireEvent, render, screen } from "@testing-library/react";
 import App from "./App";
 
-jest.mock(
-  "react-router-dom",
-  () => {
-    const React = require("react");
-
-    return {
-      BrowserRouter: ({ children }) => <>{children}</>,
-      Routes: ({ children }) => <>{children}</>,
-      Route: ({ element }) => element,
-      Navigate: () => null,
-      Link: ({ children, to = "/", ...props }) => (
-        <a href={to} {...props}>
-          {children}
-        </a>
-      ),
-    };
-  },
-  { virtual: true }
-);
-
-jest.mock("./FiltersPanel", () => {
-  const React = require("react");
-
-  return function MockFiltersPanel({
+vi.mock("./FiltersPanel", () => ({
+  default: function MockFiltersPanel({
     updateEnabled,
     onDataLoaded,
     onUpdatePlot1,
@@ -69,19 +45,15 @@ jest.mock("./FiltersPanel", () => {
         </button>
       </div>
     );
-  };
-});
+  },
+}));
 
-jest.mock("./MapPanel", () => {
-  const React = require("react");
-  return function MockMapPanel() {
-    return <div data-testid="map-panel" />;
-  };
-});
+vi.mock("./MapPanel", () => ({
+  default: () => <div data-testid="map-panel" />,
+}));
 
-jest.mock("./Plots", () => {
-  const React = require("react");
-  return function MockPlots({ plotConfigs, loading }) {
+vi.mock("./Plots", () => ({
+  default: function MockPlots({ plotConfigs, loading }) {
     return (
       <div>
         <div>plots view</div>
@@ -89,8 +61,8 @@ jest.mock("./Plots", () => {
         <pre data-testid="plots-props">{JSON.stringify(plotConfigs)}</pre>
       </div>
     );
-  };
-});
+  },
+}));
 
 test("clicking the header title returns the user to the welcome entry state", () => {
   render(<App />);

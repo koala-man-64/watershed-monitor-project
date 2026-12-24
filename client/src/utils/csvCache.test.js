@@ -1,6 +1,5 @@
-/* eslint-env jest */
-jest.mock("./telemetry", () => ({
-  trackException: jest.fn(),
+vi.mock("./telemetry", () => ({
+  trackException: vi.fn(),
 }));
 
 import { waitFor } from "@testing-library/react";
@@ -26,14 +25,14 @@ describe("fetchCachedCsvText", () => {
   const url = "/data/locations.csv";
 
   beforeEach(() => {
-    jest.clearAllMocks();
+    vi.clearAllMocks();
     window.localStorage.clear();
-    window.fetch = jest.fn();
-    jest.spyOn(console, "warn").mockImplementation(() => {});
+    window.fetch = vi.fn();
+    vi.spyOn(console, "warn").mockImplementation(() => {});
   });
 
   afterEach(() => {
-    jest.restoreAllMocks();
+    vi.restoreAllMocks();
   });
 
   it("stores the initial response and revalidates stale requests with the cached etag", async () => {
@@ -80,7 +79,7 @@ describe("fetchCachedCsvText", () => {
     );
     await fetchCachedCsvText(url);
 
-    const onFreshText = jest.fn();
+    const onFreshText = vi.fn();
     window.fetch.mockResolvedValueOnce(
       createResponse({
         status: 200,

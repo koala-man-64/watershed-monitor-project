@@ -1,0 +1,24 @@
+# Local PostGIS for development and integration tests. Not a production definition.
+services:
+  postgis:
+    image: postgis/postgis:16-3.4-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-nmwc}
+      POSTGRES_USER: ${POSTGRES_USER:-nmwc}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-nmwc_dev}
+    ports:
+      # Loopback only: the default password is public in this file.
+      - "127.0.0.1:${PLIA_PG_PORT:-55432}:5432"
+    volumes:
+      - nmwc_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      # -h forces TCP. During first-run init the image runs a temporary server on the
+      # unix socket only, and a socket check would report healthy before init finishes.
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB} -h 127.0.0.1"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+
+volumes:
+  nmwc_pgdata:

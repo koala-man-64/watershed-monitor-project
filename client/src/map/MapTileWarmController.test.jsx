@@ -6,16 +6,16 @@ import { trackException } from "../utils/telemetry";
 
 const mockMap = { id: "map-instance" };
 
-jest.mock("react-leaflet", () => ({
+vi.mock("react-leaflet", () => ({
   useMap: () => mockMap,
 }));
 
-jest.mock("./azureMapsTileWarm", () => ({
-  warmAzureMapsTiles: jest.fn(),
+vi.mock("./azureMapsTileWarm", () => ({
+  warmAzureMapsTiles: vi.fn(),
 }));
 
-jest.mock("../utils/telemetry", () => ({
-  trackException: jest.fn(),
+vi.mock("../utils/telemetry", () => ({
+  trackException: vi.fn(),
 }));
 
 describe("MapTileWarmController", () => {
@@ -23,15 +23,15 @@ describe("MapTileWarmController", () => {
   const originalCancelIdleCallback = global.cancelIdleCallback;
 
   beforeEach(() => {
-    jest.clearAllMocks();
-    global.requestIdleCallback = jest.fn((callback) => {
+    vi.clearAllMocks();
+    global.requestIdleCallback = vi.fn((callback) => {
       callback({
         didTimeout: false,
         timeRemaining: () => 15,
       });
       return 1;
     });
-    global.cancelIdleCallback = jest.fn();
+    global.cancelIdleCallback = vi.fn();
     warmAzureMapsTiles.mockResolvedValue({ status: "completed" });
   });
 
