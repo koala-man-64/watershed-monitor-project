@@ -34,7 +34,7 @@ from plia_engine.intake import (
     parse_bcd_sonde_csv,
     parse_mdnr_lab_file,
 )
-from plia_engine.intake.parsers import agree_when_rounded, workbook_site
+from plia_engine.intake.parsers import agree_when_rounded, cell_date, workbook_site
 from plia_engine.intake.qa_gate import relative_standard_deviation
 
 LOCAL_REF = Path(__file__).resolve().parents[2] / ".local_ref"
@@ -143,6 +143,21 @@ def test_lab_csv_with_rounded_numbers_reads_the_same() -> None:
     (stone,) = parse_mdnr_lab_file(text.encode(), "lab.csv").records
     assert (stone.sample_date, stone.tp_ug_l) == (AUG_13, 7.93)
     assert [b["used"] for b in stone.replicates] == [True, True, False]
+
+
+@pytest.mark.parametrize(
+    "text", ["13-Aug-26", "13-AUG-2026", "13 August 2026", "August 13, 2026", "Aug 13, 26"]
+)
+def test_dates_that_name_the_month_are_read(text: str) -> None:
+    """The lab's sheet shows its dates as 13-Aug-26, so that is what Excel writes to a CSV."""
+    lab = f'Site Name,Sample Date,Bottle,TP\nStone,"{text}",1727,8.02\n'
+    (stone,) = parse_mdnr_lab_file(lab.encode(), "lab.csv").records
+    assert stone.sample_date == AUG_13
+
+
+@pytest.mark.parametrize("text", ["13-Aux-26", "31-Feb-26", "13-Aug", "Aug-26", "Aug 13?"])
+def test_text_that_only_resembles_a_date_is_not_one(text: str) -> None:
+    assert cell_date(text) is None
 
 
 def test_rows_that_cannot_be_records_are_listed_not_dropped() -> None:
