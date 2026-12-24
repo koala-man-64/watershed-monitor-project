@@ -23,6 +23,12 @@ engine/**/*.egg-info/
 .ruff_cache/
 api/local.settings.json
 api/.codex-func*.log
+
+# ==================================================
+# Reference workbooks and lab files (never commit them)
+# ==================================================
+.local_ref/
+
 # ==================================================
 # Configuration & Environment
 # ==================================================

@@ -18,6 +18,9 @@ UNITS = {"ug/L": "µg/L", "F": "°F"}
 DECIMALS = {"mg/L": 2}
 NO_VALUE = "–"
 
+#: The brief warns that attainment hangs on one sample when leaving it out moves the figure this far.
+PIVOTAL_PCT_POINTS = 5.0
+
 
 class _Strict(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -194,6 +197,7 @@ def _executive_summary(facts: Mapping[str, Any]) -> _Text:
                 f"{row['label']} ({t.reading(path)} {_unit(row['unit'])}, {row['status']})"
             )
         t.add(f"At a warning level: {_join(items)}. ")
+        _add_river_flow(t, facts)
     else:
         t.add("No current result is at a warning level. ")
     if facts["stale"]:
@@ -211,6 +215,23 @@ def _executive_summary(facts: Mapping[str, Any]) -> _Text:
         )
     t.add(".")
     return t
+
+
+def _add_river_flow(t: _Text, facts: Mapping[str, Any]) -> None:
+    """Whether the high stream results of the release date were taken in storm flow."""
+    river = facts["river"]
+    if river["flow"] is None or not any(
+        row["site"] and row["last_date"] == river["sample_date"]
+        for row in (facts["warning_table"][key] for key in facts["exceedances"])
+    ):
+        return
+    verdict = "was" if river["flow"]["is_storm"] else "was not"
+    t.add(
+        f"River flow on {t.cite('river.sample_date')} was {t.cite('river.flow.flow_cfs')} cfs, "
+        f"{t.cite('river.flow.change_pct', 1, signed=True)}% against the days just before. A storm "
+        f"is more than {t.cite('river.flow.storm_rise_pct', signed=True)}%, so the river {verdict} "
+        "in storm flow. "
+    )
 
 
 # --- Sections ----------------------------------------------------------------------------------
@@ -233,6 +254,17 @@ def _attainment_section(facts: Mapping[str, Any]) -> BriefSection | None:
         t.add(
             f"That is {t.cite('attainment.shortfall_pct_points', 1)} percentage points short of the "
             f"{t.cite('attainment.target_pct')}% court target."
+        )
+    pivotal = facts["attainment"]["pivotal_sample"]
+    if pivotal and PIVOTAL_PCT_POINTS <= abs(
+        pivotal["pct_days_attaining_without"] - facts["attainment"]["pct_days_attaining"]
+    ):
+        path = "attainment.pivotal_sample"
+        t.add(
+            f"\n\nThe figure hangs on one sample: {t.cite(f'{path}.value', 1)} µg/L on "
+            f"{t.cite(f'{path}.sample_date')}. Without it, "
+            f"{t.cite(f'{path}.days_attaining_without')} days would be within the limit "
+            f"({t.cite(f'{path}.pct_days_attaining_without', 1)}%)."
         )
     t.add(
         f"\n\nThe {t.cite('attainment.n_samples')} samples in this period are joined by straight "
@@ -308,6 +340,8 @@ def _status_text(t: _Text, path: str, row: Mapping[str, Any]) -> str:
         status = f"**stale**, {t.cite(f'{path}.days_since_sample')} days"
     elif status in ("yellow", "red"):
         status = f"**{status}**"
+        if row["river_flow"]:
+            status += ", storm flow" if row["river_flow"]["is_storm"] else ", no storm"
     return f"{status}, under review" if row["quarantined"] else status
 
 

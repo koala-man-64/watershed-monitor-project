@@ -1,7 +1,8 @@
 """Daily Platte River flow (USGS) and precipitation (NOAA), plus antecedent precipitation indices.
 
-Both fetchers return the contract's ``FlowRainRecord``, so live days can be appended to an extract's
-``flow_rain`` list. ``row_num`` is 0 because no worksheet row exists; ``source_ref`` names the feed.
+Both fetchers return the contract's ``FlowRainRecord``, and ``extend_flow_rain`` uses them to carry an
+extract's ``flow_rain`` list on from the day the workbook stops. ``row_num`` is 0 because no worksheet
+row exists; ``source_ref`` names the feed.
 
 Every request goes through ``transport``, a callable taking ``(url, timeout)`` and returning the
 response body. Tests pass a stub, so they never touch the network.
@@ -9,8 +10,11 @@ response body. Tests pass a stub, so they never touch the network.
 
 from __future__ import annotations
 
+import csv
 import http.client
+import io
 import json
+import time
 import urllib.request
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -28,6 +32,10 @@ USGS_SITE = "04126740"  # Platte River at Honor, MI
 USGS_NWIS_URL = "https://waterservices.usgs.gov/nwis/dv/"
 USGS_OGC_URL = "https://api.waterdata.usgs.gov/ogcapi/v1/collections/daily/items"
 NOAA_URL = "https://www.ncei.noaa.gov/access/services/data/v1"
+NOAA_ARCHIVE_URL = "https://noaa-ghcn-pds.s3.amazonaws.com/csv/by_station"
+
+#: A server that keeps sending a byte now and then never trips the socket timeout.
+MAX_DOWNLOAD_SECONDS = 60
 
 #: The three gauges the workbook averages, by the record field each one fills.
 NOAA_GAUGES = {
@@ -43,17 +51,41 @@ class FeedError(RuntimeError):
 
 def _http_get(url: str, timeout: float) -> bytes:
     request = urllib.request.Request(url, headers={"User-Agent": "daily-values-client/1.0"})
+    deadline = time.monotonic() + MAX_DOWNLOAD_SECONDS
+    body = bytearray()
     with urllib.request.urlopen(request, timeout=timeout) as response:
-        return response.read()
+        while chunk := response.read1(1 << 16):
+            body += chunk
+            if time.monotonic() > deadline:
+                raise TimeoutError(f"still downloading after {MAX_DOWNLOAD_SECONDS} s")
+    return bytes(body)
+
+
+def _get(url: str, timeout: float, transport: Transport) -> bytes:
+    try:
+        return transport(url, timeout)
+    except (OSError, http.client.HTTPException) as exc:
+        raise FeedError(f"{url}: {exc}") from exc
 
 
 def _get_json(url: str, timeout: float, transport: Transport) -> Any:
     try:
-        return json.loads(transport(url, timeout))
-    except (OSError, http.client.HTTPException) as exc:
-        raise FeedError(f"{url}: {exc}") from exc
+        return json.loads(_get(url, timeout, transport))
     except ValueError as exc:  # a maintenance or redirect page answers 200 with HTML
         raise FeedError(f"{url}: response is not JSON") from exc
+
+
+def _first_answer(
+    feed: str, services: Iterable[Callable[..., list[FlowRainRecord]]], *request: Any
+) -> list[FlowRainRecord]:
+    """Records from the first service that answers with usable data, oldest first."""
+    failures = []
+    for fetch in services:
+        try:
+            return sorted(fetch(*request), key=lambda r: r.record_date)
+        except FeedError as exc:
+            failures.append(str(exc))
+    raise FeedError(f"{feed} is unavailable: " + "; ".join(failures))
 
 
 def _check_range(start_date: date, end_date: date) -> None:
@@ -79,15 +111,8 @@ def fetch_usgs_04126740(
     empty list means USGS has no data for the range.
     """
     _check_range(start_date, end_date)
-    failures = []
-    for fetch in (_fetch_nwis, _fetch_ogc):
-        try:
-            return sorted(
-                fetch(start_date, end_date, timeout, transport), key=lambda r: r.record_date
-            )
-        except FeedError as exc:
-            failures.append(str(exc))
-    raise FeedError("USGS daily flow is unavailable: " + "; ".join(failures))
+    services = (_fetch_nwis, _fetch_ogc)
+    return _first_answer("USGS daily flow", services, start_date, end_date, timeout, transport)
 
 
 def _fetch_nwis(
@@ -195,8 +220,19 @@ def fetch_noaa_precip(
 
     ``rain_avg_in`` is the mean of the gauges that reported that day. The workbook divides by three
     regardless, which counts a silent gauge as a dry one.
+
+    The copy of the record that NOAA keeps on Amazon S3 is read first. Its values are the same as the
+    data service's, but it has the newest days of every gauge sooner, and the service often hangs.
+    The service is asked when the copy cannot be read. ``source_ref`` records which one answered.
     """
     _check_range(start_date, end_date)
+    services = (_fetch_noaa_archive, _fetch_ncei)
+    return _first_answer("NOAA precipitation", services, start_date, end_date, timeout, transport)
+
+
+def _fetch_ncei(
+    start_date: date, end_date: date, timeout: float, transport: Transport
+) -> list[FlowRainRecord]:
     query = {
         "dataset": "daily-summaries",
         "stations": ",".join(NOAA_GAUGES.values()),
@@ -223,17 +259,104 @@ def parse_noaa_daily_summaries(payload: Any) -> list[FlowRainRecord]:
                 gauges[day][fields[row["STATION"]]] = float(row["PRCP"])
     except (KeyError, TypeError, ValueError) as exc:
         raise FeedError(f"Unexpected NOAA response layout: {exc!r}") from exc
+    return _rain_records(gauges, "NOAA NCEI daily-summaries PRCP")
+
+
+def _fetch_noaa_archive(
+    start_date: date, end_date: date, timeout: float, transport: Transport
+) -> list[FlowRainRecord]:
+    # One file per station holds its whole history. A station that fails fails the feed: two gauges
+    # passed off as three would shift the average without a word.
+    gauges: dict[date, dict[str, float]] = defaultdict(dict)
+    for field, station in NOAA_GAUGES.items():
+        body = _get(f"{NOAA_ARCHIVE_URL}/{station}.csv", timeout, transport)
+        for day, inches in parse_ghcn_precip(body, station).items():
+            if start_date <= day <= end_date:
+                gauges[day][field] = inches
+    return _rain_records(gauges, "NOAA GHCN-Daily PRCP, Amazon S3 copy")
+
+
+def parse_ghcn_precip(body: bytes, station: str) -> dict[date, float]:
+    """Daily precipitation (inches) from one GHCN-Daily station file.
+
+    Values are stored in tenths of a millimetre, converted from hundredths of an inch, so rounding
+    returns what the observer wrote. Values that failed NOAA's quality checks are left out.
+    """
+    precip = {}
+    try:
+        for row in csv.DictReader(io.StringIO(body.decode("utf-8"))):
+            if row["ID"] != station:
+                raise FeedError(f"NOAA's archive returned station {row['ID']}, expected {station}")
+            if row["ELEMENT"] == "PRCP" and not row["Q_FLAG"]:
+                precip[date.fromisoformat(row["DATE"])] = round(int(row["DATA_VALUE"]) / 254, 2)
+    except (KeyError, TypeError, ValueError) as exc:
+        raise FeedError(f"Unexpected GHCN-Daily file layout: {exc!r}") from exc
+    if not precip:
+        raise FeedError(f"NOAA's archive has no precipitation for {station}")
+    return precip
+
+
+def _rain_records(gauges: Mapping[date, Mapping[str, float]], source: str) -> list[FlowRainRecord]:
     return [
         FlowRainRecord(
             record_date=day,
             rain_avg_in=fmean(reported.values()),
             row_num=0,
-            source_ref="NOAA NCEI daily-summaries PRCP",
+            source_ref=source,
+            rain_source_ref=source,
             gauges_reporting=len(reported),
             **reported,
         )
         for day, reported in sorted(gauges.items())
     ]
+
+
+# --- Carrying the workbook's record on ---------------------------------------------------------
+
+
+def extend_flow_rain(
+    records: Sequence[FlowRainRecord],
+    through: date,
+    *,
+    timeout: float = 15,
+    transport: Transport = _http_get,
+) -> tuple[list[FlowRainRecord], dict[str, dict[str, Any]]]:
+    """``records`` plus the days after their last flow and last rain reading, up to ``through``.
+
+    What the workbook holds is never replaced. A feed that fails leaves its days empty instead of
+    stopping the caller; the second value says, per feed, what was added or why nothing was.
+    """
+    by_day = {r.record_date: r for r in records}
+    report: dict[str, dict[str, Any]] = {}
+    for name, field, fetch in (
+        ("flow", "usgs_flow_cfs", fetch_usgs_04126740),
+        ("rain", "rain_avg_in", fetch_noaa_precip),
+    ):
+        last = max((r.record_date for r in records if getattr(r, field) is not None), default=None)
+        live, error = [], None
+        if last is None:
+            error = f"the workbook has no {name} record to continue"
+        elif last < through:
+            try:
+                live = fetch(last + timedelta(days=1), through, timeout, transport=transport)
+            except FeedError as exc:
+                error = str(exc)
+        for r in live:
+            # Flow comes first, so a day with both keeps the flow's ``source_ref`` and names the
+            # rain's in ``rain_source_ref``, as the records read from the workbook do.
+            known = by_day.get(r.record_date)
+            found = r.model_dump(
+                exclude_none=True, exclude={"record_date", "row_num", "source_ref"}
+            )
+            by_day[r.record_date] = known.model_copy(update=found) if known else r
+        report[name] = {
+            "first_day": live[0].record_date.isoformat() if live else None,
+            "last_day": live[-1].record_date.isoformat() if live else None,
+            "days": len(live),
+            "source": live[0].source_ref if live else None,
+            "error": error,
+        }
+    return [by_day[day] for day in sorted(by_day)], report
 
 
 # --- Antecedent precipitation ------------------------------------------------------------------

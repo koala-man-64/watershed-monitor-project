@@ -4,17 +4,22 @@ Column names are the ones EPA uses in the WQX 3.0 profiles served by the Water Q
 (https://www.waterqualitydata.us/wqx3/). Values come straight from the store, which already holds
 WQX vocabulary.
 
-Three gaps in the PLIA source must be closed before EPA will accept a submission, and are left
-blank here rather than guessed: coordinates for every station except the USGS gauge, the sample
-fraction and method speciation of nitrate (and speciation of phosphorus), and an EPA-assigned
-organization ID to replace the placeholder "PLIA".
+Three gaps in the PLIA source must be closed before EPA will accept a submission:
+
+* Only the USGS gauge has a published position. Where the store has none, the row carries the one
+  typed in the workbook, says so in ``Location_Description`` and gives its datum as unknown. A
+  position that cannot be right is left out, with the reason.
+* Nitrate has no sample fraction or method speciation, and phosphorus no speciation. Both are left
+  blank rather than guessed.
+* EPA has to assign an organization ID to replace the placeholder "PLIA".
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from typing import Any
 
+from ..stations import UNKNOWN_DATUM, StationPosition
 from .publication_gate import PublicResult
 
 WQX3_COLUMNS: dict[str, Callable[[PublicResult], Any]] = {
@@ -25,9 +30,11 @@ WQX3_COLUMNS: dict[str, Callable[[PublicResult], Any]] = {
     "Location_Identifier": lambda r: r.location_identifier,
     "Location_Name": lambda r: r.location_name,
     "Location_Type": lambda r: r.location_type,
+    "Location_Description": lambda r: None,
     "Location_HUCEightDigitCode": lambda r: r.huc_code if len(r.huc_code or "") == 8 else None,
     "Location_Latitude": lambda r: r.latitude,
     "Location_Longitude": lambda r: r.longitude,
+    "Location_HorzCoordReferenceSystemDatum": lambda r: None,
     "Activity_ActivityIdentifier": lambda r: r.activity_identifier,
     "Activity_TypeCode": lambda r: r.activity_type,
     "Activity_Media": lambda r: "Water",
@@ -52,8 +59,46 @@ WQX3_COLUMNS: dict[str, Callable[[PublicResult], Any]] = {
 }
 
 
-def wqx3_rows(results: Iterable[PublicResult]) -> list[list[Any]]:
-    """Header row followed by one row per result."""
+def wqx3_rows(
+    results: Iterable[PublicResult], positions: Mapping[str, StationPosition] | None = None
+) -> list[list[Any]]:
+    """Header row followed by one row per result.
+
+    ``positions``, by station identifier, fills in what the store does not hold. Coordinates in the
+    store always win.
+    """
+    located = {name: _location(position) for name, position in (positions or {}).items()}
     rows: list[list[Any]] = [list(WQX3_COLUMNS)]
-    rows.extend([value(result) for value in WQX3_COLUMNS.values()] for result in results)
+    for result in results:
+        row = {column: value(result) for column, value in WQX3_COLUMNS.items()}
+        location = located.get(result.location_identifier, {})
+        stored = (result.latitude, result.longitude)
+        if stored in ((None, None), _coordinates(location)):
+            row |= location
+        rows.append(list(row.values()))
     return rows
+
+
+def _coordinates(location: Mapping[str, Any]) -> tuple[float | None, float | None]:
+    return location.get("Location_Latitude"), location.get("Location_Longitude")
+
+
+def _location(position: StationPosition) -> dict[str, Any]:
+    if position.doubt:
+        return {
+            "Location_Description": (
+                f"Position left out: the PLIA workbook ({position.source}) types one, but "
+                f"{position.doubt}"
+            )
+        }
+    unsurveyed = position.datum == UNKNOWN_DATUM
+    return {
+        "Location_Description": (
+            f"Position typed in the PLIA workbook ({position.source}); not surveyed"
+            if unsurveyed
+            else None
+        ),
+        "Location_Latitude": round(position.latitude, 6) if unsurveyed else position.latitude,
+        "Location_Longitude": round(position.longitude, 6) if unsurveyed else position.longitude,
+        "Location_HorzCoordReferenceSystemDatum": position.datum,
+    }

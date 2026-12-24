@@ -54,6 +54,7 @@ from plia_engine.db.models import (
 )
 from plia_engine.db.seed import seed_reference_data
 from plia_engine.db.session import create_db_engine
+from plia_engine.stations import StationPosition
 
 ENGINE_DIR = Path(__file__).resolve().parents[1]
 ADMIN = "admin@example.org"
@@ -70,9 +71,11 @@ WQX3_HEADER = [
     "Location_Identifier",
     "Location_Name",
     "Location_Type",
+    "Location_Description",
     "Location_HUCEightDigitCode",
     "Location_Latitude",
     "Location_Longitude",
+    "Location_HorzCoordReferenceSystemDatum",
     "Activity_ActivityIdentifier",
     "Activity_TypeCode",
     "Activity_Media",
@@ -500,6 +503,50 @@ def test_wqx3_export_uses_epa_columns_and_vocabulary(baked: Path) -> None:
     assert non_detect["Result_ResultDetectionCondition"] == "Not Detected"
     calculated = by_id["Lake Chemistry!F40#vol_wt_tp"]
     assert calculated["Result_MeasureType"] == "Calculated"
+
+
+def test_wqx3_export_marks_positions_nobody_surveyed(session: Session, tmp_path: Path) -> None:
+    load(session, make_dataset())
+    typed = StationPosition(44.5, -86.1, "UNKWN", "Miscellaneous!I12:J12", "44 30.000, 86 6.000")
+    positions = {
+        "PLIA-USGS": StationPosition(44.6680551, -86.0348123, "NAD83", "USGS 04126740"),
+        "PLIA-STONE": typed,
+        "PLIA-REYNOLDS": typed._replace(doubt="it lies in the lake"),
+    }
+    surveyed = session.scalars(
+        select(MonitoringLocation).filter_by(location_identifier="PLIA-LAKE")
+    ).one()
+    surveyed.latitude, surveyed.longitude = 44.69, -86.09
+    positions["PLIA-LAKE"] = typed
+    session.flush()
+    bake(session, tmp_path, VERSION, positions=positions)
+
+    located = {
+        row["Location_Identifier"]: (
+            row["Location_Latitude"],
+            row["Location_Longitude"],
+            row["Location_HorzCoordReferenceSystemDatum"],
+            row["Location_Description"],
+        )
+        for row in read_csv(tmp_path, "wqx3_results")
+    }
+    assert located == {
+        "PLIA-USGS": ("44.6680551", "-86.0348123", "NAD83", ""),
+        "PLIA-STONE": (
+            "44.5",
+            "-86.1",
+            "UNKWN",
+            "Position typed in the PLIA workbook (Miscellaneous!I12:J12); not surveyed",
+        ),
+        "PLIA-REYNOLDS": (
+            "",
+            "",
+            "",
+            "Position left out: the PLIA workbook (Miscellaneous!I12:J12) types one, but it lies in "
+            "the lake",
+        ),
+        "PLIA-LAKE": ("44.69", "-86.09", "", ""),  # the store's own position always wins
+    }
 
 
 def test_results_csv_carries_attribution_on_every_row(baked: Path) -> None:

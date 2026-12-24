@@ -34,6 +34,7 @@ import numpy as np
 from pydantic import BaseModel, ConfigDict, Field
 
 from ..contracts import FlowRainRecord, RemediatedDataset, StreamProbeRecord
+from ..db.seed import site_label
 from .fdr import CONDUCTIVITY_OUTLIER_FLAG, DUPLICATE_FLAG
 
 HEADWATER_STATION = "M 665"
@@ -377,7 +378,7 @@ def _redox_anomalies(
                 groundwater_fraction=fractions.get((site, day)),
                 source_refs=[ref for r in (probe, *samples) if (ref := r.source_ref)],
                 summary=(
-                    f"{site}, {day.isoformat()}: {oxygen_text} with {tp:.1f} ug/L phosphorus "
+                    f"{site_label(site)}, {day.isoformat()}: {oxygen_text} with {tp:.1f} ug/L phosphorus "
                     f"(station's upper quarter starts at {tp_limit:.1f}), {state} conductivity, "
                     f"{weather}."
                 ),

@@ -12,7 +12,7 @@ import json
 import os
 import re
 from collections.abc import Iterator
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -26,6 +26,7 @@ from plia_engine.brief import (
     verify_brief_citations,
 )
 from plia_engine.contracts import (
+    FlowRainRecord,
     LakeChemistryRecord,
     LakeProbeRecord,
     RemediatedDataset,
@@ -50,13 +51,25 @@ def lake(day: str, value: float, parameter: str = "vol_wt_tp") -> LakeChemistryR
     return LakeChemistryRecord(sample_date=day, parameter=parameter, value=value, row_num=39)
 
 
+def flow_days(first: str, *cfs: float) -> list[FlowRainRecord]:
+    start = date.fromisoformat(first)
+    return [
+        FlowRainRecord(record_date=start + timedelta(days=i), usgs_flow_cfs=q, row_num=40 + i)
+        for i, q in enumerate(cfs)
+    ]
+
+
 def make_dataset() -> RemediatedDataset:
-    """Lake TP falls from 10 to 6 over the year; Stone and Burnt Mill share one pasted result."""
+    """Lake TP falls from 10 to 6 over the year; Stone and Burnt Mill share one pasted result.
+
+    River flow is what the gauge read around the release date: up 6.3%, so not a storm.
+    """
     return remediate_workbook(
         WorkbookExtract(
             source_filename=WORKBOOK_NAME,
             source_sha256="0" * 64,
             extracted_at=datetime(2026, 12, 10, tzinfo=UTC),
+            flow_rain=flow_days("2026-11-30", 116.0, 115.0, 114.0, 114.0, 122.0),
             lake_chemistry=[
                 lake("2025-12-04", 10.0),
                 lake("2026-12-04", 6.0),
@@ -135,6 +148,63 @@ def test_rolling_attainment(facts: dict[str, Any]) -> None:
     assert (attainment["days_attaining"], attainment["window_days"]) == (183, 365)
     assert attainment["pct_days_attaining"] == pytest.approx(50.137, abs=0.001)
     assert (attainment["target_pct"], attainment["meets_target"]) == (95.0, False)
+    # Two samples hold the line up at its ends, so there is none to leave out.
+    assert (attainment["n_samples_attaining"], attainment["pivotal_sample"]) == (1, None)
+
+
+def release_facts(**extract: Any) -> dict[str, Any]:
+    return build_release_facts(
+        remediate_workbook(
+            WorkbookExtract(
+                source_filename="x",
+                source_sha256="0",
+                extracted_at=datetime(2026, 12, 10, tzinfo=UTC),
+                **extract,
+            )
+        )
+    )
+
+
+def test_attainment_names_the_sample_it_hangs_on() -> None:
+    # Down from 10 to 6 in 182 days and back in 183: at or below 8 on 92 + 91 days. Without the 6
+    # the line stays at 10 and never gets there.
+    facts = release_facts(
+        lake_chemistry=[lake("2025-12-04", 10.0), lake("2026-06-04", 6.0), lake("2026-12-04", 10.0)]
+    )
+    attainment = facts["attainment"]
+    assert (attainment["days_attaining"], attainment["n_samples_attaining"]) == (183, 1)
+    assert attainment["pivotal_sample"] == {
+        "sample_date": "2026-06-04",
+        "value": 6.0,
+        "days_attaining_without": 0,
+        "pct_days_attaining_without": 0.0,
+    }
+    brief = generate_release_brief(facts)
+    assert (
+        "The figure hangs on one sample: 6.0 µg/L on 2026-06-04. Without it, 0 days would be "
+        "within the limit (0.0%)."
+    ) in brief["sections"][0]["body"]
+    assert verify_brief_citations(brief, facts).mismatches == []
+
+
+def test_attainment_that_no_single_sample_decides_is_stated_plainly() -> None:
+    # Every value is within the limit, so leaving any of them out changes nothing.
+    days = ("2025-12-04", "2026-03-04", "2026-06-04", "2026-09-04", "2026-12-04")
+    facts = release_facts(lake_chemistry=[lake(day, 7.0) for day in days])
+    assert facts["attainment"]["pct_days_attaining"] == 100.0
+    assert facts["attainment"]["pivotal_sample"] is None
+    assert "hangs on" not in generate_release_brief(facts)["sections"][0]["body"]
+
+
+def test_each_stream_result_says_whether_the_river_was_in_storm(facts: dict[str, Any]) -> None:
+    table = facts["warning_table"]
+    flow = table["haze_tp"]["river_flow"]
+    assert (flow["flow_cfs"], flow["before_cfs"]) == (122.0, 114.75)
+    assert flow["change_pct"] == pytest.approx(6.318, abs=0.001)
+    assert (flow["storm_rise_pct"], flow["is_storm"]) == (14.0, False)
+    assert facts["river"]["flow"] == flow
+    # No reading that day, and no river to speak of for the lake.
+    assert table["collison_tp"]["river_flow"] is table["secchi"]["river_flow"] is None
 
 
 def test_all_year_and_seasonal_thresholds(facts: dict[str, Any]) -> None:
@@ -201,8 +271,9 @@ def test_river_profile_withholds_changes_next_to_a_quarantined_result(
         "Haze",
         "Pioneer",
         "USGS",
-        "Dead",
+        "Deadstream",
     ]
+    assert (stations["dead"]["site"], stations["dead"]["upstream"]) == ("Dead", None)
     assert stations["stone"]["identical_to"] == ["Burnt Mill"]
     assert stations["burnt_mill"]["identical_to"] == ["Stone"]
     changes = {key: s["change_from_upstream"] for key, s in stations.items()}
@@ -287,6 +358,29 @@ def test_brief_leads_with_attainment_and_names_what_is_stale(brief: dict[str, An
         "notable_changes",
         "corrections",
     ]
+
+
+def test_brief_says_whether_high_results_came_with_a_storm(facts: dict[str, Any]) -> None:
+    brief = generate_release_brief(facts)
+    assert (
+        "River flow on 2026-12-04 was 122 cfs, +6.3% against the days just before. A storm is more "
+        "than +14%, so the river was not in storm flow."
+    ) in brief["executive_summary"]
+    assert "**red**, no storm" in brief["sections"][2]["body"]
+
+    storm = make_dataset()
+    storm.extract.flow_rain = flow_days("2026-11-30", 116.0, 115.0, 114.0, 114.0, 140.0)
+    stormy = build_release_facts(storm)
+    brief = generate_release_brief(stormy)
+    assert "+22.0% against the days just before" in brief["executive_summary"]
+    assert "so the river was in storm flow." in brief["executive_summary"]
+    assert "**red**, storm flow" in brief["sections"][2]["body"]
+    assert verify_brief_citations(brief, stormy).mismatches == []
+
+    unknown = make_dataset()
+    unknown.extract.flow_rain = []
+    brief = generate_release_brief(build_release_facts(unknown))
+    assert "storm" not in brief["markdown"]
 
 
 def test_brief_uses_only_the_facts(facts: dict[str, Any]) -> None:
@@ -472,6 +566,13 @@ def test_real_facts(real_facts: dict[str, Any]) -> None:
     assert facts["release_date"] == "2026-12-04"
     attainment = facts["attainment"]
     assert (attainment["days_attaining"], attainment["window_days"]) == (118, 365)
+    # 113 of those days are drawn through one winter sample.
+    pivotal = attainment["pivotal_sample"]
+    assert (attainment["n_samples"], pivotal["sample_date"]) == (15, "2026-02-04")
+    assert pivotal["value"] == pytest.approx(6.58, abs=0.005)
+    assert pivotal["days_attaining_without"] == 5
+    assert pivotal["pct_days_attaining_without"] == pytest.approx(1.37, abs=0.005)
+    assert facts["river"]["flow"] is None  # the workbook's flow stops in 2025
     lake = {key: reading["value"] for key, reading in facts["latest_lake"].items()}
     assert lake == {
         "lake_tp": pytest.approx(8.2945, abs=5e-5),

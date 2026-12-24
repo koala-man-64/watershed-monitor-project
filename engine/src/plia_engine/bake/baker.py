@@ -18,7 +18,7 @@ import os
 import re
 import uuid
 from collections import defaultdict
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from itertools import groupby, pairwise
 from pathlib import Path
@@ -34,6 +34,7 @@ from ..db.seed import (
     CONSENT_JUDGMENT_TARGET_PCT,
     VOLUME_WEIGHTED_TP_METHOD,
 )
+from ..stations import StationPosition
 from .publication_gate import (
     PublicCorrection,
     PublicResult,
@@ -109,12 +110,15 @@ def bake(
     *,
     license_id: str | None = None,
     allow_empty: bool = False,
+    positions: Mapping[str, StationPosition] | None = None,
 ) -> BakeResult:
     """Write every public artifact and ``manifest.json`` under ``out_dir``.
 
     A dataset version names one exact set of files, so changed content needs a new version. With
     nothing to publish the bake is refused, because it would blank the public site; pass
     ``allow_empty`` when that is intended, for example after everything was embargoed.
+
+    ``positions`` gives the EPA export coordinates for stations the store has none for.
     """
     if not dataset_version.strip():
         raise BakeError("A dataset version is required")
@@ -143,7 +147,7 @@ def bake(
         _summary_artifact(by_waterbody, thresholds, dataset_version),
         _correction_log_artifact(corrections, logs, dataset_version),
         _csv_artifact("results", _results_rows(results, corrections, dataset_version, license_id)),
-        _csv_artifact("wqx3_results", wqx3_rows(results)),
+        _csv_artifact("wqx3_results", wqx3_rows(results, positions)),
     ]
     source_files = sorted(
         {(r.source_system, r.source_dataset, r.source_file_sha256 or "") for r in results}

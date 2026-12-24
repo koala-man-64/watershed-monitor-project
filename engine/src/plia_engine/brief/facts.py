@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import date, datetime, timedelta
 from statistics import fmean, stdev
 from typing import Any, Literal, NamedTuple
@@ -17,6 +17,8 @@ from typing import Any, Literal, NamedTuple
 from pydantic import BaseModel, ConfigDict, Field
 
 from ..contracts import RemediatedDataset, WarningEntry
+from ..db.seed import MAIN_RIVER, STATIONS, site_label
+from ..hydrology import STORM_RISE_PCT, FlowRise, flow_rise
 from ..remediate.rules import FLAG_CROSS_SITE_DUPLICATE
 from ..trends.analytics import interpolated_attainment
 from ..trends.series import (
@@ -27,7 +29,7 @@ from ..trends.series import (
     stream_tp_series,
 )
 
-SCHEMA_VERSION = "1.0.0"
+SCHEMA_VERSION = "1.1.0"
 ATTAINMENT_TARGET_PCT = 95.0
 ATTAINMENT_WINDOW_DAYS = 365
 
@@ -42,8 +44,8 @@ MIN_BASELINE_VALUES = 3
 LIMITED_BASELINE_VALUES = 10
 
 #: The main river from upstream to downstream, then the North Branch.
-MAIN_RIVER = ("M 665", "Reynolds", "Burnt Mill", "Stone", "Vet's", "Haze", "Pioneer", "USGS")
-RIVER_PATH = (*MAIN_RIVER, "Dead")
+MAIN_RIVER_SITES = tuple(s.site for s in STATIONS if s.reach == MAIN_RIVER)
+RIVER_PATH = (*MAIN_RIVER_SITES, "Dead")
 NOTABLE_CHANGES = 5
 
 Status = Literal["normal", "yellow", "red", "stale", "unknown"]
@@ -56,6 +58,7 @@ class Metric(NamedTuple):
     parameter: str
     unit: str
     lower_is_worse: bool = False
+    site: str | None = None  # stream stations only: the key in the data
 
 
 LAKE_METRICS = (
@@ -116,8 +119,19 @@ class MainMenuThresholds(Facts):
     status: Status
 
 
+class RiverFlow(Facts):
+    """The Platte River at the USGS gauge on the day of a sample."""
+
+    flow_cfs: float
+    before_cfs: float  # mean of the four days before
+    change_pct: float
+    storm_rise_pct: float = STORM_RISE_PCT  # more than this makes it a storm day
+    is_storm: bool
+
+
 class WarningRow(Facts):
     label: str
+    site: str | None = None  # the stream station's key in the data; None for a lake metric
     parameter: str
     unit: str
     lower_is_worse: bool
@@ -136,7 +150,17 @@ class WarningRow(Facts):
     all_year: ThresholdBand
     seasonal_quarter: ThresholdBand
     seasonal_month_window: ThresholdBand
+    river_flow: RiverFlow | None = None  # None: a lake metric, or a day the gauge cannot judge
     source_ref: str = ""
+
+
+class PivotalSample(Facts):
+    """The one sample that attainment depends on most, and what the figure is without it."""
+
+    sample_date: date
+    value: float
+    days_attaining_without: int
+    pct_days_attaining_without: float
 
 
 class Attainment(Facts):
@@ -148,13 +172,16 @@ class Attainment(Facts):
     pct_days_attaining: float
     limit_ug_l: float
     n_samples: int
+    n_samples_attaining: int
     target_pct: float
     meets_target: bool
     shortfall_pct_points: float
+    pivotal_sample: PivotalSample | None = None  # None: leaving any one out changes nothing
 
 
 class RiverStation(Facts):
     label: str
+    site: str
     #: False for Dead, on the North Branch: the mass balance adds its load to that of USGS.
     on_main_river: bool
     sampled: bool
@@ -168,6 +195,7 @@ class RiverStation(Facts):
 
 class RiverSnapshot(Facts):
     sample_date: date
+    flow: RiverFlow | None = None
     path: list[str]
     stations: dict[str, RiverStation]
     largest_rise_at: str | None = None  # key into stations
@@ -246,12 +274,13 @@ def build_release_facts(dataset: RemediatedDataset) -> dict[str, Any]:
         raise ValueError("The dataset has no dated lake or stream samples to report on")
     release_date = max(o.day for o in sampled)
 
+    flows = {r.record_date: r.usgs_flow_cfs for r in dataset.extract.flow_rain}
     menu = {_menu_key(w): w for w in dataset.extract.warnings}
     metrics = [(m, lake[m.key]) for m in LAKE_METRICS]
     unlisted = sorted(streams.keys() - set(STREAM_SITES))  # a new site must not go unreported
     metrics += [(_stream_metric(s), streams.get(s, [])) for s in (*STREAM_SITES, *unlisted)]
     table = {
-        metric.key: _warning_row(metric, series, menu.get(metric.key), release_date)
+        metric.key: _warning_row(metric, series, menu.get(metric.key), release_date, flows)
         for metric, series in metrics
         if series
     }
@@ -284,7 +313,7 @@ def build_release_facts(dataset: RemediatedDataset) -> dict[str, Any]:
             if row.status == "normal" and row.seasonal_quarter.status in _SEVERITY
         ],
         stale=[key for key, row in table.items() if row.is_stale],
-        river=_river_snapshot(streams, release_date),
+        river=_river_snapshot(streams, release_date, flows),
         notable_changes=_notable_changes(table),
         corrections=_corrections(dataset),
     )
@@ -297,7 +326,13 @@ def fact_key(name: str) -> str:
 
 
 def _stream_metric(site: str) -> Metric:
-    return Metric(f"{fact_key(site)}_tp", site, "tp", "ug/L")
+    return Metric(f"{fact_key(site)}_tp", site_label(site), "tp", "ug/L", site=site)
+
+
+def _river_flow(rise: FlowRise | None) -> RiverFlow | None:
+    if rise is None:
+        return None
+    return RiverFlow(**rise._asdict(), change_pct=rise.change_pct, is_storm=rise.is_storm)
 
 
 def _menu_key(warning: WarningEntry) -> str:
@@ -315,21 +350,57 @@ def _attainment(lake_tp: Sequence[Observation]) -> Attainment | None:
     if not lake_tp:
         return None
     end = lake_tp[-1].day
-    result = interpolated_attainment(lake_tp, end - timedelta(days=ATTAINMENT_WINDOW_DAYS - 1), end)
-    pct = result["pct_days_attaining"]
+    start = end - timedelta(days=ATTAINMENT_WINDOW_DAYS - 1)
+    result = interpolated_attainment(lake_tp, start, end)
+    pct, limit = result["pct_days_attaining"], result["limit_ug_l"]
     return Attainment(
         **result,
+        n_samples_attaining=sum(start <= o.day and o.value <= limit for o in lake_tp),
         target_pct=ATTAINMENT_TARGET_PCT,
         meets_target=pct >= ATTAINMENT_TARGET_PCT,
         shortfall_pct_points=max(0.0, ATTAINMENT_TARGET_PCT - pct),
+        pivotal_sample=_pivotal_sample(lake_tp, start, end, result),
     )
+
+
+def _pivotal_sample(
+    lake_tp: Sequence[Observation], start: date, end: date, result: dict[str, Any]
+) -> PivotalSample | None:
+    """Leave each sample out in turn and keep the one that moves attainment furthest.
+
+    Most days are interpolated, so one sample taken alone in a long gap can decide months of them.
+    The latest sample is not tried: the period is defined by it.
+    """
+    pivotal, furthest = None, 0
+    for index, sample in enumerate(lake_tp[:-1]):
+        # A sample can only reach days next to it, so older ones than the last before ``start`` do
+        # not matter.
+        if lake_tp[index + 1].day < start:
+            continue
+        without = interpolated_attainment([*lake_tp[:index], *lake_tp[index + 1 :]], start, end)
+        if without["window_days"] != result["window_days"]:
+            continue  # the record would start later, which is a different period
+        moved = abs(without["days_attaining"] - result["days_attaining"])
+        if moved > furthest:
+            furthest = moved
+            pivotal = PivotalSample(
+                sample_date=sample.day,
+                value=sample.value,
+                days_attaining_without=without["days_attaining"],
+                pct_days_attaining_without=without["pct_days_attaining"],
+            )
+    return pivotal
 
 
 # --- Warning table -----------------------------------------------------------------------------
 
 
 def _warning_row(
-    metric: Metric, series: list[Observation], menu: WarningEntry | None, release_date: date
+    metric: Metric,
+    series: list[Observation],
+    menu: WarningEntry | None,
+    release_date: date,
+    flows: Mapping[date, float | None],
 ) -> WarningRow:
     last = series[-1]
     previous = series[-2] if len(series) > 1 else None
@@ -356,6 +427,7 @@ def _warning_row(
     current = main_menu or all_year
     return WarningRow(
         label=metric.label,
+        site=metric.site,
         parameter=metric.parameter,
         unit=metric.unit,
         lower_is_worse=metric.lower_is_worse,
@@ -373,6 +445,7 @@ def _warning_row(
         all_year=all_year,
         seasonal_quarter=band([first_of_quarter + i for i in range(3)]),
         seasonal_month_window=band([(month - 2 + i) % 12 + 1 for i in range(3)]),
+        river_flow=_river_flow(flow_rise(flows, last.day)) if metric.site else None,
         source_ref=last.source_ref,
     )
 
@@ -434,7 +507,11 @@ def _notable_changes(table: dict[str, WarningRow]) -> list[NotableChange]:
 # --- River profile -----------------------------------------------------------------------------
 
 
-def _river_snapshot(streams: dict[str, list[Observation]], release_date: date) -> RiverSnapshot:
+def _river_snapshot(
+    streams: dict[str, list[Observation]],
+    release_date: date,
+    flows: Mapping[date, float | None],
+) -> RiverSnapshot:
     """Total phosphorus along the river on the release date."""
     on_date = {
         site: next((o for o in streams.get(site, []) if o.day == release_date), None)
@@ -449,24 +526,25 @@ def _river_snapshot(streams: dict[str, list[Observation]], release_date: date) -
     upstream: str | None = None
     for site in RIVER_PATH:
         found = on_date[site]
-        upstream = upstream if site in MAIN_RIVER else None
+        upstream = upstream if site in MAIN_RIVER_SITES else None
         above = on_date[upstream] if upstream else None
         comparable = found and above and not found.quarantined and not above.quarantined
         quarantined = found is not None and found.quarantined
         stations[fact_key(site)] = RiverStation(
-            label=site,
-            on_main_river=site in MAIN_RIVER,
+            label=site_label(site),
+            site=site,
+            on_main_river=site in MAIN_RIVER_SITES,
             sampled=found is not None,
             tp_ug_l=found.value if found else None,
             quarantined=quarantined,
             identical_to=[
-                other
+                site_label(other)
                 for other, values in twins.items()
                 if quarantined
                 and other != site
                 and any(abs(v - found.value) < 1e-9 for v in values)
             ],
-            upstream=upstream,
+            upstream=site_label(upstream) if upstream else None,
             change_from_upstream=found.value - above.value if comparable else None,
         )
         upstream = site
@@ -477,7 +555,8 @@ def _river_snapshot(streams: dict[str, list[Observation]], release_date: date) -
     }
     return RiverSnapshot(
         sample_date=release_date,
-        path=list(RIVER_PATH),
+        flow=_river_flow(flow_rise(flows, release_date)),
+        path=[site_label(site) for site in RIVER_PATH],
         stations=stations,
         largest_rise_at=max(rises, key=rises.__getitem__) if rises else None,
     )
@@ -507,7 +586,11 @@ def _corrections(dataset: RemediatedDataset) -> Corrections:
             for e in log.entries
         },
         quarantined=[
-            QuarantineGroup(sample_date=q["sample_date"], sites=q["sites"], tp_ug_l=q["tp_ug_l"])
+            QuarantineGroup(
+                sample_date=q["sample_date"],
+                sites=[site_label(site) for site in q["sites"]],
+                tp_ug_l=q["tp_ug_l"],
+            )
             for q in dataset.quarantined_records
         ],
     )

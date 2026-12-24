@@ -136,41 +136,82 @@ _CONSENT_JUDGMENT_BASIS = (
 )
 
 
+#: What a stream station samples. Only the main river has an upstream-to-downstream order.
+MAIN_RIVER = "main river"
+NORTH_BRANCH = "North Branch"
+TRIBUTARY = "tributary"
+
+
 class _Station(NamedTuple):
     identifier: str
     name: str
-    aliases: tuple[str, ...]
+    aliases: tuple[str, ...]  # the first one is the station's key in the extracted data
     slug: str = RIVER_SLUG
+    reach: str | None = None
+    short_name: str | None = None  # for charts, where the data's key reads badly on its own
     latitude: float | None = None
     longitude: float | None = None
 
+    @property
+    def site(self) -> str:
+        return self.aliases[0]
 
-#: The lake station plus the workbook's 15 Stream Chemistry columns. Only the USGS gauge has
-#: published coordinates; the rest stay null until surveyed.
+    @property
+    def label(self) -> str:
+        return self.short_name or self.site
+
+
+#: The lake station plus the workbook's 15 Stream Chemistry columns, in the order the portal lists
+#: them: the main river downstream with its tributaries, then the North Branch. Only the USGS gauge
+#: has published coordinates; the rest stay null until surveyed. ``stations`` adds the unsurveyed
+#: positions the workbook types in.
 STATIONS = (
     _Station("PLIA-LAKE", "Platte Lake", (LAKE_ALIAS, "Big Platte Lake", "Lake"), LAKE_SLUG),
-    _Station("PLIA-STONE", "Stone Bridge", ("Stone",)),
-    _Station("PLIA-VETS", "Vet's Park", ("Vet's", "Vets", "Vet's Park")),
-    _Station("PLIA-HAZE", "Haze Road", ("Haze",)),
-    _Station("PLIA-CARTER", "Carter Creek", ("Carter",)),
-    _Station("PLIA-PIONEER", "Pioneer Road", ("Pioneer",)),
+    _Station(
+        "PLIA-M665", "M-665 (Ransom Lake outlet)", ("M 665", "M-665", "M665"), reach=MAIN_RIVER
+    ),
+    _Station("PLIA-REYNOLDS", "Reynolds Road (Lake Ann outlet)", ("Reynolds",), reach=MAIN_RIVER),
+    _Station(
+        "PLIA-BURNTMILL", "Burnt Mill Road (Bronson Lake outlet)", ("Burnt Mill",), reach=MAIN_RIVER
+    ),
+    _Station("PLIA-STONE", "Stone Bridge", ("Stone",), reach=MAIN_RIVER),
+    _Station("PLIA-VETS", "Vet's Park", ("Vet's", "Vets", "Vet's Park"), reach=MAIN_RIVER),
+    _Station("PLIA-HAZE", "Haze Road", ("Haze",), reach=MAIN_RIVER),
+    _Station("PLIA-CARTER", "Carter Creek", ("Carter",), reach=TRIBUTARY),
+    _Station("PLIA-PIONEER", "Pioneer Road", ("Pioneer",), reach=MAIN_RIVER),
     _Station(
         "PLIA-USGS",
         "Platte River at Honor (USGS 04126740)",
         ("USGS",),
+        reach=MAIN_RIVER,
         latitude=44.6680551,
         longitude=-86.0348123,
     ),
-    _Station("PLIA-INDHILL", "North Branch at Ind Hill", ("Ind Hill", "NB Ind Hill")),
-    _Station("PLIA-DEAD", "North Branch at Deadstream", ("Dead", "NB Dead")),
-    _Station("PLIA-COLLISON", "Collison Creek", ("Collison",)),
-    _Station("PLIA-M665", "M-665 (Ransom Lake outlet)", ("M 665", "M-665", "M665")),
-    _Station("PLIA-REYNOLDS", "Reynolds Road (Lake Ann outlet)", ("Reynolds",)),
-    _Station("PLIA-BURNTMILL", "Burnt Mill Road (Bronson Lake outlet)", ("Burnt Mill",)),
-    _Station("PLIA-BILXER", "Bilxer Creek", ("Bilxer Creek", "NewSite4", "New Site 4")),
+    _Station(
+        "PLIA-DEAD",
+        "North Branch at Deadstream",
+        ("Dead", "NB Dead"),
+        reach=NORTH_BRANCH,
+        short_name="Deadstream",
+    ),
+    _Station("PLIA-COLLISON", "Collison Creek", ("Collison",), reach=TRIBUTARY),
+    _Station(
+        "PLIA-INDHILL", "North Branch at Ind Hill", ("Ind Hill", "NB Ind Hill"), reach=NORTH_BRANCH
+    ),
+    _Station(
+        "PLIA-BILXER", "Bilxer Creek", ("Bilxer Creek", "NewSite4", "New Site 4"), reach=TRIBUTARY
+    ),
     _Station("PLIA-NEWSITE5", "New Site 5", ("NewSite5", "New Site 5")),
     _Station("PLIA-NEWSITE6", "New Site 6", ("NewSite6", "New Site 6")),
 )
+
+_LABELS = {s.site: s.label for s in STATIONS}
+
+
+def site_label(site: str) -> str:
+    """The short name readers see for a station, from its key in the data."""
+    return _LABELS.get(site, site)
+
 
 #: Aliases that say something the station name does not, so a human had to decide the match.
 _ADJUDICATED = {

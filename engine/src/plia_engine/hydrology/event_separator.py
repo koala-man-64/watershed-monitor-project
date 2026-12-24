@@ -13,7 +13,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import date, timedelta
 from math import fsum
 from statistics import fmean
-from typing import Any, Literal
+from typing import Any, Literal, NamedTuple
 
 from pydantic import BaseModel, Field, computed_field
 
@@ -25,6 +25,35 @@ Samples = Iterable[tuple[date, float]]
 
 #: Last storm sample transcribed by hand into the Wet Weather TP sheet.
 WET_WEATHER_SHEET_CUTOFF = date(2025, 6, 27)
+
+#: The committee's storm rule: river flow more than this far above the mean of the four days before.
+STORM_RISE_PCT = 14.0
+
+
+class FlowRise(NamedTuple):
+    """River flow on one day against the mean of the four days before it."""
+
+    flow_cfs: float
+    before_cfs: float
+
+    @property
+    def change_pct(self) -> float:
+        return 100 * (self.flow_cfs / self.before_cfs - 1)
+
+    @property
+    def is_storm(self) -> bool:
+        return self.flow_cfs > self.before_cfs * (1 + STORM_RISE_PCT / 100)
+
+
+def flow_rise(flows: Mapping[date, float | None], day: date) -> FlowRise | None:
+    """``None`` when the gauge has no reading for ``day``, or none for the four days before it.
+
+    Without either there is no telling. ``separate_hydrograph_canale`` has to label every day, as the
+    macro does, so it calls a day with nothing before it dry.
+    """
+    flow = flows.get(day)
+    before = [q for i in range(1, 5) if (q := flows.get(day - timedelta(days=i))) is not None]
+    return FlowRise(flow, fmean(before)) if flow is not None and before else None
 
 
 class SeparatedDay(BaseModel):
@@ -92,7 +121,7 @@ class HydrographSeparation(BaseModel):
 
 
 def separate_hydrograph_canale(
-    flows: Flows, sensitivity_pct: float = 14.0, samples: Samples = ()
+    flows: Flows, sensitivity_pct: float = STORM_RISE_PCT, samples: Samples = ()
 ) -> HydrographSeparation:
     """Canale's 4-day backward moving average separator (Sheet19, "Find Events").
 
@@ -229,6 +258,8 @@ class StormSample(BaseModel):
     sample_date: date
     tp_ug_l: float
     flow_cfs: float | None = None
+    #: Whether the river was in storm flow that day. A high result without one needs another cause.
+    is_event: bool | None = None  # None: the flow record cannot tell
     source_ref: str = ""
 
 
@@ -277,12 +308,14 @@ def route_storm_samples(
         if r.tp_ug_l <= threshold_ug_l:
             routine += 1
             continue
+        rise = flow_rise(flows, r.sample_date)
         storm.append(
             StormSample(
                 site=r.site,
                 sample_date=r.sample_date,
                 tp_ug_l=r.tp_ug_l,
                 flow_cfs=flows.get(r.sample_date),
+                is_event=rise.is_storm if rise else None,
                 source_ref=r.source_ref,
             )
         )

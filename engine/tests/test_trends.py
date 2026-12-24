@@ -152,6 +152,41 @@ def test_annual_flow_ignores_a_zero_in_an_empty_slot() -> None:
     assert row["flags"][0]["kind"] == "usgs_flow_corrected"
 
 
+def test_the_running_year_counts_only_the_days_it_has() -> None:
+    def lake(day: str, value: float) -> LakeChemistryRecord:
+        return LakeChemistryRecord(sample_date=day, parameter="vol_wt_tp", value=value, row_num=39)
+
+    dataset = make_dataset(
+        annual_averages=[
+            annual(2025, {}, pct_attainment=100.0, rain_in=30.0),
+            annual(2026, {}, pct_attainment=1.4),
+        ],
+        lake_chemistry=[lake("2025-01-01", 6.0), lake("2025-12-31", 7.0), lake("2026-01-10", 9.0)],
+        flow_rain=[
+            FlowRainRecord(record_date=day, usgs_flow_cfs=q, rain_avg_in=rain, row_num=40)
+            for day, q, rain in (
+                ("2025-12-31", 100.0, 0.7),
+                ("2026-01-01", 200.0, 0.25),
+                ("2026-01-02", 220.0, None),
+                ("2026-01-03", 240.0, 0.5),
+            )
+        ],
+    )
+    finished, running = compute_annual_averages(dataset)
+    assert (finished["partial_year"], running["partial_year"]) == (False, True)
+    # 7 + 0.2k is at or below 8 up to day 5 of the 10 the samples cover, not of 365.
+    assert (running["attainment"]["days_attaining"], running["attainment"]["window_days"]) == (
+        5,
+        10,
+    )
+    assert running["pct_attainment"] == 1.4  # the workbook's own figure is kept beside it
+    assert (finished["attainment"]["window_days"], finished["rain_in"]) == (365, 30.0)
+    assert (running["rain_in"], running["rain_days"]) == (0.75, 2)
+    # Two January days are neither the year's flow nor its rain.
+    summary = summarize_annual_averages(dataset)
+    assert (summary["usgs_flow_cfs"]["max"], summary["rain_in"]["min"]) == (100.0, 30.0)
+
+
 def test_summary_mean_follows_the_annual_column() -> None:
     summary = summarize_annual_averages(
         make_dataset(
@@ -294,6 +329,12 @@ def test_real_annual_table(dataset: RemediatedDataset) -> None:
     assert rows[2025]["stream_tp_by_site"]["NB Ind Hill"] is None
     assert rows[2026]["stream_tp_by_site"]["NB Ind Hill"] is None
     assert all(v != 0 for r in rows.values() for v in r["stream_tp_by_site"].values())
+
+    attainment = rows[2026]["attainment"]
+    assert (attainment["days_attaining"], attainment["window_days"]) == (100, 338)
+    assert rows[2026]["pct_attainment"] == pytest.approx(27.7, abs=0.05)
+    assert [y for y, r in rows.items() if r["partial_year"]] == [2026]
+    assert (rows[2026]["rain_in"], rows[2026]["rain_days"]) == (None, 0)
 
     assert rows[2025]["usgs_flow_cfs"] == pytest.approx(112.36, abs=0.005)
     (flow_flag,) = (f for f in rows[2025]["flags"] if f["kind"] == "usgs_flow_corrected")
