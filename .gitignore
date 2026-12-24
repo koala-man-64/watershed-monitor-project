@@ -5,6 +5,7 @@ node_modules/
 **/node_modules/
 **/build/
 client/build/
+client/dist/
 
 # ==================================================
 # Python Artifacts
@@ -15,6 +16,11 @@ client/build/
 **/.venv/
 **/venv/
 **/env/
+engine/.venv/
+engine/build/
+engine/**/*.egg-info/
+.pytest_cache/
+.ruff_cache/
 api/local.settings.json
 api/.codex-func*.log
 # ==================================================

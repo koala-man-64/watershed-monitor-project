@@ -1,4 +1,3 @@
-/* eslint-env jest */
 import { getNoDataMessage, getUnconfiguredPlotMessage } from "./plotEmptyState";
 
 describe("getNoDataMessage", () => {

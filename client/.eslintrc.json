@@ -1,6 +1,7 @@
 {
+  "root": true,
+  "ignorePatterns": ["build/", "node_modules/", "public/"],
   "env": { "browser": true, "es2022": true },
-  "globals": { "process": "readonly" },
   "parserOptions": { "ecmaVersion": 2022, "sourceType": "module" },
   "extends": [
     "eslint:recommended",
@@ -9,21 +10,49 @@
   ],
   "settings": {
     "react": { "version": "detect" },
-    "import/resolver": { "node": { "extensions": [".js", ".jsx"] } }
+    "import/resolver": { "node": { "extensions": [".js", ".jsx", ".ts", ".tsx"] } }
   },
   "plugins": ["react", "import"],
   "rules": {
-    "react/react-in-jsx-scope": "off"
+    "react/react-in-jsx-scope": "off",
+    "no-restricted-globals": [
+      "error",
+      { "name": "process", "message": "Use import.meta.env; process does not exist in the browser." }
+    ]
   },
   "overrides": [
     {
-      "files": ["src/**/*.test.js", "src/**/*.test.jsx"],
-      "env": { "jest": true, "node": true }
+      "files": ["**/*.ts", "**/*.tsx"],
+      "parser": "@typescript-eslint/parser",
+      "extends": [
+        "plugin:@typescript-eslint/recommended",
+        "plugin:import/typescript"
+      ],
+      "rules": {
+        "import/no-unresolved": "off",
+        "react/prop-types": "off"
+      }
     },
     {
-      "files": ["src/setupProxy.js"],
+      "files": ["src/**/*.test.js", "src/**/*.test.jsx", "src/**/*.test.ts", "src/**/*.test.tsx"],
       "env": { "node": true },
-      "parserOptions": { "sourceType": "script" }
+      "globals": {
+        "afterAll": "readonly",
+        "afterEach": "readonly",
+        "beforeAll": "readonly",
+        "beforeEach": "readonly",
+        "describe": "readonly",
+        "expect": "readonly",
+        "it": "readonly",
+        "test": "readonly",
+        "vi": "readonly"
+      },
+      "rules": { "no-restricted-globals": "off", "react/prop-types": "off" }
+    },
+    {
+      "files": ["vite.config.ts"],
+      "env": { "node": true },
+      "rules": { "no-restricted-globals": "off" }
     }
   ]
 }

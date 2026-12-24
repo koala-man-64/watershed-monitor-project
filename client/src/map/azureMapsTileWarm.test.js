@@ -9,13 +9,13 @@ import {
 import { getAzureMapsAuthBundle } from "./azureMapsToken";
 import { trackEvent, trackException } from "../utils/telemetry";
 
-jest.mock("./azureMapsToken", () => ({
-  getAzureMapsAuthBundle: jest.fn(),
+vi.mock("./azureMapsToken", () => ({
+  getAzureMapsAuthBundle: vi.fn(),
 }));
 
-jest.mock("../utils/telemetry", () => ({
-  trackEvent: jest.fn(),
-  trackException: jest.fn(),
+vi.mock("../utils/telemetry", () => ({
+  trackEvent: vi.fn(),
+  trackException: vi.fn(),
 }));
 
 describe("azureMapsTileWarm", () => {
@@ -26,17 +26,17 @@ describe("azureMapsTileWarm", () => {
   let map;
 
   beforeEach(() => {
-    jest.clearAllMocks();
+    vi.clearAllMocks();
     resetAzureMapsTileWarmForTests();
 
     cache = {
-      delete: jest.fn().mockResolvedValue(true),
-      match: jest.fn().mockResolvedValue(null),
+      delete: vi.fn().mockResolvedValue(true),
+      match: vi.fn().mockResolvedValue(null),
     };
     cacheStorage = {
-      open: jest.fn().mockResolvedValue(cache),
+      open: vi.fn().mockResolvedValue(cache),
     };
-    fetchImpl = jest.fn().mockResolvedValue({ ok: true });
+    fetchImpl = vi.fn().mockResolvedValue({ ok: true });
     navigatorImpl = {
       connection: {},
       serviceWorker: {
@@ -44,11 +44,11 @@ describe("azureMapsTileWarm", () => {
       },
     };
     map = {
-      getBounds: jest.fn(() => [
+      getBounds: vi.fn(() => [
         [44.7, -85.9],
         [44.76, -85.82],
       ]),
-      getZoom: jest.fn(() => 8),
+      getZoom: vi.fn(() => 8),
     };
 
     getAzureMapsAuthBundle.mockResolvedValue({
@@ -142,7 +142,7 @@ describe("azureMapsTileWarm", () => {
       fetchImpl,
       map,
       navigatorImpl,
-      now: jest.fn().mockReturnValueOnce(1000).mockReturnValueOnce(1600),
+      now: vi.fn().mockReturnValueOnce(1000).mockReturnValueOnce(1600),
     });
 
     expect(result.status).toBe("completed");

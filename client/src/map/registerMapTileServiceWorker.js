@@ -1,7 +1,7 @@
 import { trackException } from "../utils/telemetry";
 
 export async function registerMapTileServiceWorker() {
-  if (process.env.NODE_ENV === "test") {
+  if (import.meta.env.MODE === "test") {
     return null;
   }
 
@@ -10,9 +10,9 @@ export async function registerMapTileServiceWorker() {
     return null;
   }
 
-  const publicUrl = String(process.env.PUBLIC_URL || "").trim();
+  const baseUrl = import.meta.env.BASE_URL;
   const serviceWorkerUrl = new URL(
-    `${publicUrl.replace(/\/$/, "")}/sw.js`,
+    `${baseUrl.replace(/\/$/, "")}/sw.js`,
     globalThis.location?.origin || "http://localhost"
   ).toString();
 
