@@ -49,7 +49,9 @@ from .models import (
     run_lake_tp_model,
     run_mass_balance,
 )
+from .models.mass_balance import FIRST_YEAR
 from .parallel_run import run_freeze_at_eol_drill, run_parallel_parity_audit
+from .releases import datasets_by_file, join_releases, read_releases
 from .remediate import remediate_workbook
 from .septage import build_foia_checklist, run_septic_recalibration_sensitivity
 from .stations import station_list, station_positions
@@ -113,11 +115,13 @@ def build_portal_bundle(
     generated_at: datetime | None = None,
     include_freeze_drill: bool = True,
     extend_flow: FlowExtender | None = None,
+    releases_dir: Path | None = None,
 ) -> dict[str, Any]:
     """Run every Program 1 engine on the workbook and write a self-contained static web bundle.
 
-    With ``extend_flow`` the daily flow and rain run on to the build date. Without it the bundle
-    holds the workbook and nothing else, which is what makes two builds comparable.
+    With ``extend_flow`` the daily flow and rain run on to the build date. With ``releases_dir`` the
+    samples approved in the portal join those of the workbook. Without either the bundle holds the
+    workbook and nothing else, which is what makes two builds comparable.
     """
     ts = generated_at or datetime.now(UTC)
     out_dir = Path(out_dir)
@@ -131,6 +135,8 @@ def build_portal_bundle(
     live_feeds: dict[str, dict[str, Any]] | None = None
     if extend_flow is not None:
         dataset.extract.flow_rain, live_feeds = extend_flow(dataset.extract.flow_rain, ts.date())
+    workbook, releases = dataset, read_releases(releases_dir) if releases_dir else []
+    dataset, joined = join_releases(workbook, releases)
     stations = station_list(dataset)
 
     # 1. Overview & Grounded AI Brief
@@ -223,7 +229,10 @@ def build_portal_bundle(
 
     # 6. Canale Version 9 Models (Mass Balance + 1940-2070 Lake TP + SOP §4.9)
     obs_tp = observed_lake_tp(dataset)
-    mb_results = run_mass_balance(dataset)
+    # A balance needs loads that only the workbook has, so a year it has no row for cannot have one.
+    mb_results = run_mass_balance(
+        dataset, [r.year for r in extract.annual_averages if r.year >= FIRST_YEAR]
+    )
     latest_mb = mb_results[-1] if mb_results else None
     schematic = build_subbasin_schematic(latest_mb) if latest_mb else {}
     lake_params = LakeTpParameters()
@@ -274,7 +283,7 @@ def build_portal_bundle(
     if parallel_workbooks:
         existing_pw = [Path(p) for p in parallel_workbooks if Path(p).exists()]
         if existing_pw:
-            parallel_report = run_parallel_parity_audit(existing_pw)
+            parallel_report = run_parallel_parity_audit(existing_pw, releases)
 
     freeze_report: dict[str, Any] | None = None
     wqx_csv_dest = downloads_dir / "plia_wqx3.csv"
@@ -289,9 +298,10 @@ def build_portal_bundle(
         admin_email = "admin@plia.local"
         with session_factory() as session:
             seed_reference_data(session, program_admin_email=admin_email)
-            batch = load_remediated_dataset(session, dataset, actor_email=admin_email)
-            approve_batch(session, batch.id, actor_email=admin_email)
-            publish_batch(session, batch.id, actor_email=admin_email)
+            for source in (workbook, *datasets_by_file(joined, dataset_version, ts)):
+                batch = load_remediated_dataset(session, source, actor_email=admin_email)
+                approve_batch(session, batch.id, actor_email=admin_email)
+                publish_batch(session, batch.id, actor_email=admin_email)
             session.commit()
 
             baked_dir = tmp_dir / "baked"
@@ -370,6 +380,7 @@ def build_portal_bundle(
             "flow_rain_days_from_workbook": workbook_flow_days,
             "storm_samples": len(storm_routing.samples),
         },
+        "releases": [item.report() for item in joined],
         "artifacts": artifacts,
     }
     _write_json(out_dir / "manifest.json", manifest)
@@ -397,6 +408,16 @@ def _sanitize_paths(obj: Any) -> Any:
     return obj
 
 
+def _counted(samples: dict[str, int]) -> str:
+    kinds = {
+        "added": "added",
+        "in_workbook": "already in the workbook",
+        "replaced": "replaced by a newer release",
+        "held": "held back",
+    }
+    return ", ".join(f"{samples[kind]} {text}" for kind, text in kinds.items() if samples[kind])
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Build full PLIA portal data bundle from workbook.")
     parser.add_argument("workbook", type=Path, help="Primary .xlsm workbook path")
@@ -406,6 +427,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument(
         "--offline", action="store_true", help="Stop flow and rain where the workbook stops"
     )
+    parser.add_argument(
+        "--releases", type=Path, help="Folder of releases published in the portal, one folder each"
+    )
     args = parser.parse_args(argv)
     manifest = build_portal_bundle(
         args.workbook,
@@ -413,8 +437,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         parallel_workbooks=args.parallel or [args.workbook],
         dataset_version=args.version,
         extend_flow=None if args.offline else extend_flow_rain,
+        releases_dir=args.releases,
     )
     print(json.dumps(manifest["counts"], indent=2))
+    for release in manifest["releases"]:
+        print(f"Release {release['release_id']}: {_counted(release['samples'])}")
+        for note in (*release["differs_from_workbook"], *release["held"]):
+            print(f"  {note['sample']}: {note['reason']}")
     hydrology = json.loads((args.out / "hydrology.json").read_text(encoding="utf-8"))
     for name, feed in (hydrology["live_feeds"] or {}).items():
         if feed["error"]:

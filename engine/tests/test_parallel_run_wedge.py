@@ -44,12 +44,14 @@ from plia_engine.db import (
     seed_reference_data,
 )
 from plia_engine.db.models import Activity, Base, Result, Waterbody
+from plia_engine.intake import parse_mdnr_lab_file
 from plia_engine.parallel_run import (
     run_freeze_at_eol_drill,
     run_parallel_parity_audit,
     verifier,
     verify_exit_archive,
 )
+from plia_engine.releases import Release
 from plia_engine.stations import StationPosition
 from plia_engine.wedge import PRESETS, crosswalk_to_wqx
 
@@ -324,6 +326,80 @@ def test_lab_increment_is_compared_with_the_values_typed_later(
     snapshots["december.xlsm"].stream_chemistry[-1].tp_ug_l = 12.98
     failures = run_parallel_parity_audit(paths)["cycles"][2]["parity"]["failures"]
     assert [failure["cell"] for failure in failures] == ["Stream Chemistry!C42"]
+
+
+def test_results_typed_or_saved_with_fewer_decimals_still_match(
+    snapshots: dict[str, Any], tmp_path: Path
+) -> None:
+    # PLIA pasted these whole, while the CSV was saved from a sheet that shows two decimals.
+    *_, stone = snapshots["december.xlsm"].stream_chemistry
+    stone.tp_ug_l = 12.888551410698858
+    pasted = lake_row(date(2026, 8, 13), 41, (6.801, 8.657, 10.106), 8.55525)
+    snapshots["december.xlsm"].lake_chemistry[-4:] = pasted
+    lab = tmp_path / "lab.csv"
+    lab.write_text(
+        "Site,Date,Rep 1,Rep 2,Rep 3,Average\n"
+        "Lake Sur,8/13/2026,6.7,6.8,6.9,6.8\n"
+        "Lake Mid,8/13/2026,8.6,8.66,8.71,8.66\n"
+        "Lake Bot,8/13/2026,10.0,10.1,10.22,10.11\n"
+        "Stone,8/13/2026,12.71,13.06,12.89,12.89\n"
+    )
+    paths = [Path("june.xlsm"), Path("december.xlsm"), lab]
+    cycle = run_parallel_parity_audit(paths)["cycles"][2]
+    assert cycle["parity"]["failures"] == []
+    assert cycle["volume_weighted_tp"]["from_lab_file"] == pytest.approx(8.55525)
+
+
+def released(text: str, **changes: Any) -> Release:
+    fields: dict[str, Any] = {
+        "release_id": "r1",
+        "manifest_sha256": "0" * 64,
+        "released_at": "2026-08-26T12:00:00.000Z",
+        "received_on": date(2026, 8, 25),
+        "source_type": "mdnr_lab",
+        "approved": [],
+        "file": parse_mdnr_lab_file(text.encode(), "lab.csv"),
+    }
+    return Release(**{**fields, **changes})
+
+
+def test_a_released_lab_file_is_a_live_cycle(snapshots: dict[str, Any]) -> None:
+    release = released(LAB_CSV.format(stone="12.89"))
+    june, live = run_parallel_parity_audit([Path("june.xlsm")], [release])["cycles"]
+    assert "live" not in june
+    assert (live["cycle"], live["source"], live["live"], live["release_id"]) == (
+        2,
+        "lab.csv",
+        True,
+        "r1",
+    )
+    # Until PLIA's own workbook holds these samples there is nothing to compare them with.
+    assert (live["applied_to"], live["compared_with"]) == ("june.xlsm", None)
+
+    both = [Path("june.xlsm"), Path("december.xlsm")]
+    live = run_parallel_parity_audit(both, [release])["cycles"][2]
+    assert (live["compared_with"], live["parity"]["ok"]) == ("december.xlsm", True)
+
+    # The parallel run is about phosphorus: a sonde file or one without samples is no cycle.
+    others = [
+        released("Site,Date,TP\nStone,,9\n"),
+        released(LAB_CSV.format(stone="12.89"), source_type="bcd_sonde"),
+        released(LAB_CSV.format(stone="12.89"), file=None, unreadable="lab.xls cannot be read"),
+    ]
+    assert len(run_parallel_parity_audit(both, others)["cycles"]) == 2
+
+
+def test_a_sample_someone_released_needs_no_second_sign_off(
+    snapshots: dict[str, Any], tmp_path: Path
+) -> None:
+    text = LAB_CSV.format(stone="14.5")  # not the mean of any of its bottles
+    (tmp_path / "lab.csv").write_text(text)
+    replay = run_parallel_parity_audit([Path("june.xlsm"), tmp_path / "lab.csv"])
+    live = run_parallel_parity_audit([Path("june.xlsm")], [released(text)])
+    asked = "QA-Stone 2026-08-13 tp_ug_l-average_not_reproduced"
+    assert [r["cycles"][1]["qa"]["verdict"] for r in (replay, live)] == ["quarantined"] * 2
+    assert asked in [item["id"] for item in replay["signoff"]["items"]]
+    assert asked not in [item["id"] for item in live["signoff"]["items"]]
 
 
 def test_real_three_cycle_parallel_run() -> None:

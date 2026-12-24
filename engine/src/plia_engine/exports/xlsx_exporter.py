@@ -223,6 +223,13 @@ def _custody_table(dataset: RemediatedDataset, tables: list[_Table]) -> _Table:
         ("Dataset version", log.dataset_version),
         ("Source workbook", extract.source_filename),
         ("Source SHA-256", extract.source_sha256),
+        *(
+            (
+                f"Samples from {file['source_filename']}",
+                f"{file['samples']['added']}, SHA-256 {file['source_sha256']}",
+            )
+            for file in extract.metadata.get("approved_files", ())
+        ),
         ("Extracted at", extract.extracted_at.isoformat()),
         ("Corrections generated at", log.generated_at.isoformat()),
         ("Contract schema version", extract.schema_version),

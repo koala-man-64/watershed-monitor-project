@@ -40,9 +40,11 @@ def export_compliance_pdf(
         created=f"D:{generated:%Y%m%d%H%M%S}Z",
     )
     document.title()
+    sources = extract.source_filename
+    if approved := len(extract.metadata.get("approved_files", ())):
+        sources += f" and {approved} approved lab or sonde file{'s' if approved > 1 else ''}"
     document.paragraph(
-        f"Dataset {log.dataset_version}, generated {generated:%Y-%m-%d} from "
-        f"{extract.source_filename}."
+        f"Dataset {log.dataset_version}, generated {generated:%Y-%m-%d} from {sources}."
     )
     document.paragraph(f"Source SHA-256: {log.source_sha256}", size=8)
 

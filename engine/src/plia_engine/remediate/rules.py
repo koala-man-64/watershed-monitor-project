@@ -569,7 +569,7 @@ def remediate_def_07(extract: WorkbookExtract) -> RuleResult | None:
     summary = extract.metadata.get("lake_chemistry_summary") or {}
     clean_summary = _without_errors(summary)
     stripped = _strip_errors(extract, "Lake Chemistry", "#DIV/0!")
-    stats = _annual_lake_tp_stats(extract)
+    stats = annual_lake_tp_stats(extract)
     bm1, bx3 = _number(summary.get("BM1")), _number(summary.get("BX3"))
     mismatch = (
         bm1 is not None
@@ -615,7 +615,8 @@ def remediate_def_07(extract: WorkbookExtract) -> RuleResult | None:
     )
 
 
-def _annual_lake_tp_stats(extract: WorkbookExtract) -> dict[str, dict[str, Any]]:
+def annual_lake_tp_stats(extract: WorkbookExtract) -> dict[str, dict[str, Any]]:
+    """Lake TP by year, from the samples; kept in the metadata under ``LAKE_STATS_KEY``."""
     values = defaultdict(list)
     for record in extract.lake_chemistry:
         if record.parameter == "vol_wt_tp" and record.value is not None:

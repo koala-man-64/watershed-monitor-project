@@ -21,13 +21,7 @@ from ..db.seed import MAIN_RIVER, STATIONS, site_label
 from ..hydrology import STORM_RISE_PCT, FlowRise, flow_rise
 from ..remediate.rules import FLAG_CROSS_SITE_DUPLICATE
 from ..trends.analytics import interpolated_attainment
-from ..trends.series import (
-    SAMPLING_SITE,
-    Observation,
-    lake_probe_series,
-    lake_series,
-    stream_tp_series,
-)
+from ..trends.series import SAMPLING_SITE, Observation, lake_menu_series, stream_tp_series
 
 SCHEMA_VERSION = "1.1.0"
 ATTAINMENT_TARGET_PCT = 95.0
@@ -261,14 +255,8 @@ class ReleaseFacts(Facts):
 
 def build_release_facts(dataset: RemediatedDataset) -> dict[str, Any]:
     """``release_facts.json`` as plain JSON types. Same dataset in, same facts out."""
-    streams = stream_tp_series(dataset)
-    lake = {
-        "lake_tp": lake_series(dataset, "vol_wt_tp"),
-        "secchi": lake_series(dataset, "secchi_ft"),
-        "surface_temp": lake_probe_series(dataset, "temp_f", 0),
-        "bottom_temp": lake_probe_series(dataset, "temp_f", 90),
-        "bottom_oxygen": lake_probe_series(dataset, "do_mg_l", 90),
-    }
+    streams, menu_series = stream_tp_series(dataset), lake_menu_series(dataset)
+    lake = {metric.key: menu_series[metric.parameter] for metric in LAKE_METRICS}
     sampled = [*lake["lake_tp"], *lake["secchi"], *(o for site in streams.values() for o in site)]
     if not sampled:
         raise ValueError("The dataset has no dated lake or stream samples to report on")
@@ -313,7 +301,7 @@ def build_release_facts(dataset: RemediatedDataset) -> dict[str, Any]:
             if row.status == "normal" and row.seasonal_quarter.status in _SEVERITY
         ],
         stale=[key for key, row in table.items() if row.is_stale],
-        river=_river_snapshot(streams, release_date, flows),
+        river=_river_snapshot(streams, _river_date(streams, release_date), flows),
         notable_changes=_notable_changes(table),
         corrections=_corrections(dataset),
     )
@@ -507,19 +495,26 @@ def _notable_changes(table: dict[str, WarningRow]) -> list[NotableChange]:
 # --- River profile -----------------------------------------------------------------------------
 
 
+def _river_date(streams: dict[str, list[Observation]], release_date: date) -> date:
+    """The latest day the river was sampled. The lake is sometimes visited on another day."""
+    return max(
+        (series[-1].day for site in RIVER_PATH if (series := streams.get(site))),
+        default=release_date,
+    )
+
+
 def _river_snapshot(
     streams: dict[str, list[Observation]],
-    release_date: date,
+    day: date,
     flows: Mapping[date, float | None],
 ) -> RiverSnapshot:
-    """Total phosphorus along the river on the release date."""
+    """Total phosphorus along the river on one day."""
     on_date = {
-        site: next((o for o in streams.get(site, []) if o.day == release_date), None)
-        for site in RIVER_PATH
+        site: next((o for o in streams.get(site, []) if o.day == day), None) for site in RIVER_PATH
     }
     # Ask every site, not just the river path: the twin of a duplicate may sit on a tributary.
     twins = {
-        site: [o.value for o in series if o.day == release_date and o.quarantined]
+        site: [o.value for o in series if o.day == day and o.quarantined]
         for site, series in streams.items()
     }
     stations: dict[str, RiverStation] = {}
@@ -554,8 +549,8 @@ def _river_snapshot(
         if (s.change_from_upstream or 0) > 0
     }
     return RiverSnapshot(
-        sample_date=release_date,
-        flow=_river_flow(flow_rise(flows, release_date)),
+        sample_date=day,
+        flow=_river_flow(flow_rise(flows, day)),
         path=[site_label(site) for site in RIVER_PATH],
         stations=stations,
         largest_rise_at=max(rises, key=rises.__getitem__) if rises else None,

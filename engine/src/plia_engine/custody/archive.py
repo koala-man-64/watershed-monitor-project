@@ -146,33 +146,7 @@ class CustodyArchive:
 
     def integrity_problems(self, release_id: str) -> list[str]:
         """What is wrong with a release, for a person to act on. Empty when it is intact."""
-        folder = self._release_path(release_id)
-        try:
-            content = (folder / MANIFEST_NAME).read_bytes()
-            recorded = (folder / MANIFEST_HASH_NAME).read_text(encoding="ascii").split()[0]
-            manifest = json.loads(content)
-            listed = {item["path"]: item["sha256"] for item in manifest["files"]}
-        except (OSError, ValueError, KeyError, TypeError, IndexError) as error:
-            return [f"the manifest is missing or unreadable: {error}"]
-        problems = []
-        if hashlib.sha256(content).hexdigest() != recorded:
-            problems.append(f"{MANIFEST_NAME} was changed")
-        if manifest.get("release_id") != release_id:
-            problems.append(f"the manifest belongs to release {manifest.get('release_id')!r}")
-        own_files = {MANIFEST_NAME, MANIFEST_HASH_NAME}
-        present = {
-            name: path
-            for path in _files(folder)
-            if (name := path.relative_to(folder).as_posix()) not in own_files
-        }
-        problems += [f"{name} is missing" for name in sorted(listed.keys() - present.keys())]
-        problems += [f"{name} was added" for name in sorted(present.keys() - listed.keys())]
-        problems += [
-            f"{name} was changed"
-            for name in sorted(listed.keys() & present.keys())
-            if _sha256(present[name]) != listed[name]
-        ]
-        return problems
+        return release_problems(self._release_path(release_id))
 
     def _release_path(self, release_id: str) -> Path:
         if not _RELEASE_ID.fullmatch(release_id):
@@ -180,6 +154,40 @@ class CustodyArchive:
                 f"Release ID {release_id!r} may hold only letters, digits, '.', '_' and '-'"
             )
         return self.releases_dir / release_id
+
+
+def release_problems(folder: Path) -> list[str]:
+    """What differs between a release folder and its manifest. Empty when nothing does.
+
+    The portal writes its releases in the same layout, but spells the ID ``releaseId``.
+    """
+    try:
+        content = (folder / MANIFEST_NAME).read_bytes()
+        recorded = (folder / MANIFEST_HASH_NAME).read_text(encoding="ascii").split()[0]
+        manifest = json.loads(content)
+        listed = {item["path"]: item["sha256"] for item in manifest["files"]}
+        release_id = manifest.get("release_id") or manifest.get("releaseId")
+    except (OSError, ValueError, KeyError, TypeError, IndexError, AttributeError) as error:
+        return [f"the manifest is missing or unreadable: {error}"]
+    problems = []
+    if hashlib.sha256(content).hexdigest() != recorded:
+        problems.append(f"{MANIFEST_NAME} was changed")
+    if release_id != folder.name:
+        problems.append(f"the manifest belongs to release {release_id!r}")
+    own_files = {MANIFEST_NAME, MANIFEST_HASH_NAME}
+    present = {
+        name: path
+        for path in _files(folder)
+        if (name := path.relative_to(folder).as_posix()) not in own_files
+    }
+    problems += [f"{name} is missing" for name in sorted(listed.keys() - present.keys())]
+    problems += [f"{name} was added" for name in sorted(present.keys() - listed.keys())]
+    problems += [
+        f"{name} was changed"
+        for name in sorted(listed.keys() & present.keys())
+        if _sha256(present[name]) != listed[name]
+    ]
+    return problems
 
 
 def _files(folder: Path) -> list[Path]:

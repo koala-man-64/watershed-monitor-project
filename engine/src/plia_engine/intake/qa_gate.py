@@ -61,6 +61,20 @@ PHYSICAL_RANGES: dict[str, tuple[float, float]] = {
     "orp_mv": (-800.0, 1_200.0),
     "depth_ft": (0.0, 100.0),
 }
+#: How findings name what was measured. Reviewers and visitors read them.
+_NAMES = {
+    "vol_wt_tp": "Volume-weighted TP",
+    "tdp": "Dissolved phosphorus",
+    "no3": "Nitrate",
+    "chl": "Chlorophyll",
+    "secchi_ft": "Secchi depth",
+    "do_mg_l": "Oxygen",
+    "temp_f": "Temperature",
+    "ph": "pH",
+    "cond_us_cm": "Conductivity",
+    "orp_mv": "ORP",
+    "depth_ft": "Depth",
+}
 _TP_PARAMETERS = {"sur_tp", "mid_tp", "bot_tp", "tp_ug_l"}
 _PROBE_FIELDS = ("do_mg_l", "temp_f", "ph", "cond_us_cm", "orp_mv")
 
@@ -272,19 +286,20 @@ def _value_findings(record: IntakeRecord) -> list[QaFinding]:
             findings += _missing_value_findings(name, raw, required=_is_chemistry(record))
             continue
         low, high = PHYSICAL_RANGES[name]
+        label = _NAMES.get(name, "TP")
         # Zero is a real reading for depth and ORP, and for oxygen at the bottom of the lake.
         zero_is_real = name in ("depth_ft", "orp_mv") or (
             name == "do_mg_l" and isinstance(record, LakeProbeRecord)
         )
         if value == 0 and not zero_is_real:
             findings.append(
-                _blocking("zero_padding", f"{name} is 0, which stands for 'not measured'")
+                _blocking("zero_padding", f"{label} is 0, which stands for 'not measured'")
             )
         elif not low <= value <= high:
             findings.append(
                 _blocking(
                     "out_of_range",
-                    f"{name} = {value:g} is outside {low:g} to {high:g}",
+                    f"{label} = {value:g} is outside {low:g} to {high:g}",
                     value=value,
                 )
             )
@@ -294,19 +309,19 @@ def _value_findings(record: IntakeRecord) -> list[QaFinding]:
 
 
 def _missing_value_findings(name: str, raw: Any, *, required: bool) -> list[QaFinding]:
-    text = str(raw or "").strip()
+    text, label = str(raw or "").strip(), _NAMES.get(name, "TP")
     if cell_date(text) and (number := decode_excel_number(text)) is not None:
         return [
             _blocking(
                 "date_formatted_value",
-                f"{name} arrived as the date {text}; the number behind it is {number:g}",
+                f"{label} arrived as the date {text}; the number behind it is {number:g}",
                 raw=text,
                 decoded=number,
             )
         ]
     if text:
-        return [_blocking("not_a_number", f"{name} is the text {text!r}", raw=text)]
-    return [_blocking("missing_value", f"{name} has no value")] if required else []
+        return [_blocking("not_a_number", f"{label} is the text {text!r}", raw=text)]
+    return [_blocking("missing_value", f"{label} has no value")] if required else []
 
 
 def _replicate_findings(record: IntakeRecord) -> list[QaFinding]:

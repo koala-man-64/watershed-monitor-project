@@ -26,6 +26,7 @@ from plia_engine.contracts import (
     StreamProbeRecord,
 )
 from plia_engine.custody import CustodyArchive, CustodyImmutabilityError
+from plia_engine.db.seed import STATIONS
 from plia_engine.extract import extract_workbook
 from plia_engine.intake import (
     IntakeError,
@@ -33,6 +34,7 @@ from plia_engine.intake import (
     parse_bcd_sonde_csv,
     parse_mdnr_lab_file,
 )
+from plia_engine.intake.parsers import agree_when_rounded, workbook_site
 from plia_engine.intake.qa_gate import relative_standard_deviation
 
 LOCAL_REF = Path(__file__).resolve().parents[2] / ".local_ref"
@@ -162,6 +164,60 @@ def test_rows_that_cannot_be_records_are_listed_not_dropped() -> None:
     ]
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Site Name,Sample Date,Rep 1 (ug/L),Rep 2 (ug/L),Rep 3 (ug/L)\n"
+        "Haze,8/13/2026,9,10,11\nDead,,,,\n",
+        "Station\tDate\tTP1\tTP2\tTP3\tAverage (µg/L)\nHaze Road\t2026-8-13 09:30\t9\t10\t11\t10\n",
+        "Location,Collection Date,Total Phosphorus (ug/L)\nhaze,08-13-26,10\n",
+        "site,replicate,result\nHaze,1,9\nHaze,2,10\nHaze,3,11\n",
+        "Site,Date,Bottle A,Bottle B,Bottle C,TP\nHaze,,9,10,11,10\n",
+    ],
+    ids=["column per bottle", "tabs", "result only", "no date column", "blank date"],
+)
+def test_lab_results_in_every_layout_the_portal_takes(text: str) -> None:
+    (haze,) = parse_mdnr_lab_file(text.encode(), "lab.csv", sample_date=AUG_13).records
+    assert (haze.site, haze.sample_date, haze.tp_ug_l) == ("Haze", AUG_13, 10.0)
+
+
+def test_samples_in_columns_stay_apart_and_keep_the_average_given() -> None:
+    text = "Site,Date,Rep 1,Rep 2,Rep 3,TP\nHaze,8/13/2026,9,10,14,9.5\nHaze,8/13/2026,9,10,11,\n"
+    first, second = parse_mdnr_lab_file(text.encode(), "lab.csv").records
+    assert (first.tp_ug_l, [b["used"] for b in first.replicates]) == (9.5, [True, True, False])
+    assert (second.tp_ug_l, second.source_ref) == (10.0, "CSV!3:3")
+
+
+def test_the_day_of_an_upload_does_not_replace_a_date_that_cannot_be_read() -> None:
+    text = b"Site,Date,TP\nHaze,Aug 13?,10\nStone,,11\n"
+    haze, stone = parse_mdnr_lab_file(text, "lab.csv", sample_date=AUG_13).records
+    assert (haze.sample_date, stone.sample_date) == (None, AUG_13)
+
+    text = b"Date,Site,pH\nAug 13?,Haze,8.1\n,Stone,8.2\n"
+    parsed = parse_bcd_sonde_csv(text, "sonde.csv", sample_date=AUG_13)
+    assert [(r.site, r.sample_date) for r in parsed.records] == [("Stone", AUG_13)]
+    assert [issue["reason"] for issue in parsed.issues] == ["no usable sample date"]
+
+
+def test_a_lake_result_without_its_layer_is_not_a_stream_sample() -> None:
+    parsed = parse_mdnr_lab_file(b"Site,Date,TP\nBig Platte Lake,8/13/2026,8\n", "lab.csv")
+    assert parsed.records == []
+    assert "write Lake Sur, Lake Mid or Lake Bot" in parsed.issues[0]["reason"]
+
+
+def test_every_name_of_a_station_is_understood() -> None:
+    for station in STATIONS:
+        for name in (station.name, station.label, *station.aliases):
+            assert workbook_site(name.upper()) == station.site
+
+
+def test_two_records_of_one_result_agree_whichever_was_rounded() -> None:
+    assert agree_when_rounded(11.123456789012345, 11.12)
+    assert agree_when_rounded(11.12, 11.123456789012345)
+    assert not agree_when_rounded(8.3, 8.34)  # results are typed to 0.01, so 8.3 means 8.30
+    assert agree_when_rounded(8.3, 8.34, least_digits=0)
+
+
 def test_unrelated_file_is_refused() -> None:
     with pytest.raises(IntakeError, match="no sheet has"):
         parse_mdnr_lab_file(b"a,b\n1,2\n", "other.csv")
@@ -194,6 +250,18 @@ def test_sonde_profile_and_stream_readings_in_workbook_units() -> None:
     assert [i["reason"] for i in parsed.issues] == ["unknown site 'Mystery Creek'"]
     assert parsed.metadata["ignored_columns"] == ["ODO % sat", "Cond µS/cm", "pH mV"]
     assert evaluate_intake_qa(parsed.records, as_of=RECEIVED).verdict == "accepted"
+
+
+def test_unused_rows_of_a_sonde_template_are_skipped() -> None:
+    text = (
+        "Sample Date,Site Name,Depth (ft),Temp (F),DO (mg/L),ORP (mV),SpCond (uS/cm),pH\n"
+        ",Platte Lake,0,39.2,11.5,120,300,8.1\n"
+        ",Platte Lake,7.5,,,,,\n"
+    )
+    parsed = parse_bcd_sonde_csv(text, "sonde.csv", sample_date=AUG_13)
+    (surface,) = parsed.records
+    assert (surface.sample_date, surface.depth_ft, surface.cond_us_cm) == (AUG_13, 0.0, 300.0)
+    assert parsed.issues == []
 
 
 def test_sonde_export_may_be_utf16_and_use_millisiemens() -> None:

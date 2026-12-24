@@ -166,13 +166,29 @@ class _Station(NamedTuple):
 #: has published coordinates; the rest stay null until surveyed. ``stations`` adds the unsurveyed
 #: positions the workbook types in.
 STATIONS = (
-    _Station("PLIA-LAKE", "Platte Lake", (LAKE_ALIAS, "Big Platte Lake", "Lake"), LAKE_SLUG),
     _Station(
-        "PLIA-M665", "M-665 (Ransom Lake outlet)", ("M 665", "M-665", "M665"), reach=MAIN_RIVER
+        "PLIA-LAKE",
+        "Platte Lake",
+        (LAKE_ALIAS, "Big Platte Lake", "Lake", "Platte Lake (Big Platte)"),
+        LAKE_SLUG,
     ),
-    _Station("PLIA-REYNOLDS", "Reynolds Road (Lake Ann outlet)", ("Reynolds",), reach=MAIN_RIVER),
     _Station(
-        "PLIA-BURNTMILL", "Burnt Mill Road (Bronson Lake outlet)", ("Burnt Mill",), reach=MAIN_RIVER
+        "PLIA-M665",
+        "M-665 (Ransom Lake outlet)",
+        ("M 665", "M-665", "M665", "Lake Ann Rd"),
+        reach=MAIN_RIVER,
+    ),
+    _Station(
+        "PLIA-REYNOLDS",
+        "Reynolds Road (Lake Ann outlet)",
+        ("Reynolds", "Reynolds Rd"),
+        reach=MAIN_RIVER,
+    ),
+    _Station(
+        "PLIA-BURNTMILL",
+        "Burnt Mill Road (Bronson Lake outlet)",
+        ("Burnt Mill", "Burnt Mill Rd"),
+        reach=MAIN_RIVER,
     ),
     _Station("PLIA-STONE", "Stone Bridge", ("Stone",), reach=MAIN_RIVER),
     _Station("PLIA-VETS", "Vet's Park", ("Vet's", "Vets", "Vet's Park"), reach=MAIN_RIVER),
@@ -214,7 +230,10 @@ def site_label(site: str) -> str:
 
 
 #: Aliases that say something the station name does not, so a human had to decide the match.
+#: The lab's "Lake Ann Rd" is M 665, not Reynolds, although Reynolds is the Lake Ann outlet: the
+#: workbook files the lab's average for it, 12.89 on 2026-08-13, under M 665.
 _ADJUDICATED = {
+    "Lake Ann Rd": "PLIA workbook, Stream Chemistry!AD53",
     "NewSite4": "PLIA workbook, Import Data!O29 (audit DEF-02)",
     "New Site 4": "PLIA workbook, Import Data!O29 (audit DEF-02)",
 }

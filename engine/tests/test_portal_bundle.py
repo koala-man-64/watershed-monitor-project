@@ -6,12 +6,14 @@ import csv
 import hashlib
 import json
 import os
+from collections import Counter
 from collections.abc import Sequence
 from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
 import pytest
+from test_releases import lab_release
 
 from plia_engine import portal_bundle
 from plia_engine.contracts import FlowRainRecord
@@ -52,7 +54,19 @@ def test_build_portal_bundle_end_to_end(tmp_path: Path) -> None:
         pytest.skip("Reference .xlsm workbook not available in CI")
 
     out = tmp_path / "bundle"
-    manifest = build_portal_bundle(wb, out, extend_flow=live_days)
+    # A visit to the lake alone, two weeks after the workbook's last samples.
+    layers = {"Lake Sur": 7.0, "Lake Mid": 7.4, "Lake Bot": 7.9}
+    lab_release(tmp_path / "releases", "r1", layers)
+    manifest = build_portal_bundle(
+        wb,
+        out,
+        parallel_workbooks=[wb],
+        extend_flow=live_days,
+        releases_dir=tmp_path / "releases",
+    )
+    (release,) = manifest["releases"]
+    assert (release["release_id"], release["samples"]["added"]) == ("r1", 3)
+    assert manifest["counts"]["lake_chemistry"] == 5_059 + 4  # with the volume-weighted result
     assert manifest["counts"]["flow_rain_days"] == 13_069
     assert manifest["counts"]["flow_rain_days_from_workbook"] == 13_064
     for artifact in manifest["artifacts"]:
@@ -74,7 +88,14 @@ def test_build_portal_bundle_end_to_end(tmp_path: Path) -> None:
         ("Carter", False),
         ("Haze", False),
     ]
-    assert load("overview.json")["release_facts"]["river"]["flow"]["is_storm"] is False
+    facts = load("overview.json")["release_facts"]
+    assert (facts["release_date"], facts["river"]["sample_date"]) == ("2026-12-18", "2026-12-04")
+    assert facts["river"]["flow"]["is_storm"] is False
+    with (out / "downloads" / "plia_results.csv").open(encoding="utf-8", newline="") as file:
+        files = Counter(row["source_dataset"] for row in csv.DictReader(file))
+    assert files["r1.csv"] == 4
+    replay, live = load("governance.json")["parallel_run_report"]["cycles"]
+    assert (replay.get("live"), live["live"], live["release_id"]) == (None, True, "r1")
 
     stations = load("stations.json")
     assert [s["site"] for s in stations][1:] == load("streams.json")["longitudinal_order"]
@@ -123,6 +144,11 @@ def test_the_command_asks_the_live_feeds_unless_told_not_to(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     settings: dict[str, Any] = {}
+    counts = {"approved": 13, "added": 12, "in_workbook": 0, "replaced": 0, "held": 1}
+    held = {"sample": "Carter, 2026-12-18", "reason": "TP has no value"}
+    releases = [
+        {"release_id": "r1", "samples": counts, "differs_from_workbook": [], "held": [held]}
+    ]
     flow = {"days": 5, "last_day": "2026-12-04", "source": "USGS NWIS", "error": None}
     rain = {"days": 0, "last_day": None, "source": None, "error": "timed out"}
 
@@ -130,12 +156,13 @@ def test_the_command_asks_the_live_feeds_unless_told_not_to(
         settings.update(chosen)
         report = {"flow": flow, "rain": rain} if chosen["extend_flow"] else None
         (out / "hydrology.json").write_text(json.dumps({"live_feeds": report}), encoding="utf-8")
-        return {"counts": {}}
+        return {"counts": {}, "releases": releases}
 
     monkeypatch.setattr(portal_bundle, "build_portal_bundle", build)
     assert portal_bundle.main([str(tmp_path / "book.xlsm"), "--out", str(tmp_path), *options]) == 0
-    assert settings["extend_flow"] is asked
+    assert (settings["extend_flow"], settings["releases_dir"]) == (asked, None)
     printed = capsys.readouterr()
+    assert "Release r1: 12 added, 1 held back\n  Carter, 2026-12-18: TP has no value" in printed.out
     assert ("flow: 5 days added, to 2026-12-04, USGS NWIS" in printed.out) is (asked is not None)
     # A feed that failed must not go unnoticed: the charts would just stop early.
     assert ("No rain after the workbook's last day: timed out" in printed.err) is (

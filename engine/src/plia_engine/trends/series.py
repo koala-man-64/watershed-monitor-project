@@ -56,5 +56,16 @@ def lake_probe_series(dataset: RemediatedDataset, field: str, depth_ft: float) -
     )
 
 
+def lake_menu_series(dataset: RemediatedDataset) -> dict[str, list[Observation]]:
+    """The lake readings behind the workbook's Main Menu, by the names it gives them."""
+    return {
+        "vol_wt_tp": lake_series(dataset, "vol_wt_tp"),
+        "secchi_ft": lake_series(dataset, "secchi_ft"),
+        "sur_temp_f": lake_probe_series(dataset, "temp_f", 0),
+        "bot_temp_f": lake_probe_series(dataset, "temp_f", 90),
+        "bot_do_mg_l": lake_probe_series(dataset, "do_mg_l", 90),
+    }
+
+
 def _day(point: Observation) -> date:
     return point.day

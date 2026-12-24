@@ -33,8 +33,15 @@ from ..contracts import (
 )
 from ..db.seed import CONSENT_JUDGMENT_LIMIT_UG_L
 from ..extract import extract_workbook
-from ..intake import evaluate_intake_qa, parse_mdnr_lab_file
-from ..intake.parsers import agrees_at_entry_precision, decimal_places, workbook_site
+from ..intake import IntakeFile, evaluate_intake_qa, parse_mdnr_lab_file
+from ..intake.parsers import (
+    agree_when_rounded,
+    agrees_at_entry_precision,
+    average_tolerance,
+    decimal_places,
+    workbook_site,
+)
+from ..releases import LAB, Release
 from ..remediate import remediate_workbook
 
 PARITY_TOLERANCE = 1e-4  # 0.01%
@@ -91,12 +98,18 @@ class _Snapshot(NamedTuple):
         return max(r.sample_date for r in _tp_records(self.typed) if r.sample_date)
 
 
-def run_parallel_parity_audit(workbooks: list[Path]) -> dict[str, Any]:
+def run_parallel_parity_audit(
+    workbooks: list[Path], releases: Sequence[Release] = ()
+) -> dict[str, Any]:
     """Audit workbook snapshots and lab files given in chronological order, one cycle each.
 
     ``.xls`` and ``.csv`` files are bi-weekly lab increments; anything else is a workbook snapshot.
     An increment is judged against the newest snapshot that predates it, and its results are compared
     with the first snapshot that already contains them. The report is JSON-ready.
+
+    Those cycles are replays of files that already existed. Lab files in ``releases`` came through
+    the portal, so each adds a live cycle; its ``compared_with`` stays empty until a snapshot holds
+    the same samples.
     """
     paths = [Path(path) for path in workbooks]
     if not paths:
@@ -110,8 +123,26 @@ def run_parallel_parity_audit(workbooks: list[Path]) -> dict[str, Any]:
 
     cycles = []
     for number, path in enumerate(paths, start=1):
-        cycle = _workbook_cycle(snapshots[path]) if path in snapshots else _lab_cycle(path, ordered)
+        if path in snapshots:
+            cycle = _workbook_cycle(snapshots[path])
+        else:
+            parsed = parse_mdnr_lab_file(path)
+            measured_on = parsed.metadata.get("measured_on")
+            as_of = date.fromisoformat(measured_on) if measured_on else None
+            cycle = _lab_cycle(parsed, ordered, as_of)
         cycles.append({"cycle": number, "source": path.name, **cycle})
+    for release in releases:
+        file = release.file
+        if release.source_type == LAB and file and any(r.sample_date for r in file.records):
+            cycles.append(
+                {
+                    "cycle": len(cycles) + 1,
+                    "source": file.source_filename,
+                    "live": True,
+                    "release_id": release.release_id,
+                    **_lab_cycle(file, ordered, release.received_on),
+                }
+            )
     return {
         "tolerance": PARITY_TOLERANCE,
         "parity_ok": all(cycle["parity"]["ok"] for cycle in cycles),
@@ -483,22 +514,20 @@ def _open_differences(extract: WorkbookExtract) -> list[dict[str, Any]]:
 # --- Bi-weekly lab increment ---------------------------------------------------------------------
 
 
-def _lab_cycle(path: Path, snapshots: list[_Snapshot]) -> dict[str, Any]:
+def _lab_cycle(
+    parsed: IntakeFile, snapshots: list[_Snapshot], as_of: date | None
+) -> dict[str, Any]:
     """Run one lab file as the next bi-weekly cycle would, then compare with what PLIA entered."""
-    parsed = parse_mdnr_lab_file(path)
     days = {r.sample_date for r in parsed.records if r.sample_date}
     if not days:
-        raise ValueError(f"{path.name} holds no dated samples")
+        raise ValueError(f"{parsed.source_filename} holds no dated samples")
     before = [s for s in snapshots if s.data_through < min(days)]
     base = max(before, key=lambda s: s.data_through, default=None)
     reference = next(
         (s for s in snapshots if days <= {r.sample_date for r in _tp_records(s.typed)}), None
     )
-    measured_on = parsed.metadata.get("measured_on")
     report = evaluate_intake_qa(
-        parsed.records,
-        _tp_records(base.dataset.extract) if base else None,
-        as_of=date.fromisoformat(measured_on) if measured_on else None,
+        parsed.records, _tp_records(base.dataset.extract) if base else None, as_of=as_of
     )
 
     calculations = []
@@ -507,6 +536,9 @@ def _lab_cycle(path: Path, snapshots: list[_Snapshot]) -> dict[str, Any]:
         used = [bottle["tp_ug_l"] for bottle in record.replicates if bottle["used"]]
         if value is not None and used:
             ours = fmean(used)
+            # In a CSV the bottles are rounded too, which alone can exceed the parity tolerance.
+            if PARITY_TOLERANCE * value < abs(ours - value) <= average_tolerance(value):
+                ours = value
             calculations.append(
                 _Calculation("lab bottle averages", record.source_ref, value, ours, ours)
             )
@@ -562,12 +594,22 @@ def _entered_values(records: Iterable[Any], reference: WorkbookExtract) -> list[
                 "sample": " ".join(str(part) for part in _sample_key(record)),
                 "cell": known.source_ref,
                 "lab": value,
-                # PLIA types lab results to 0.01, so that is the precision they can be compared at.
-                "lab_rounded": round(value, max(2, decimal_places(_tp(known)))),
+                "lab_rounded": _as_typed(value, _tp(known)),
                 "workbook": _tp(known),
             }
         )
     return entered
+
+
+def _as_typed(lab: float, typed: float) -> float:
+    """The lab's value as PLIA should have typed it, which is ``typed`` itself when the two agree.
+
+    PLIA types some results to 0.01 and pastes others whole, and a lab file saved as CSV holds no
+    more than 0.01.
+    """
+    if agree_when_rounded(lab, typed):
+        return typed
+    return round(lab, max(2, decimal_places(typed)))
 
 
 def _weighted_from_lab(records: Iterable[Any], reference: WorkbookExtract) -> dict[str, Any] | None:
@@ -575,14 +617,16 @@ def _weighted_from_lab(records: Iterable[Any], reference: WorkbookExtract) -> di
     layers = {
         (r.sample_date, r.parameter): r.value for r in records if isinstance(r, LakeChemistryRecord)
     }
+    typed = {(r.sample_date, r.parameter): r.value for r in reference.lake_chemistry}
     for cached in reference.lake_chemistry:
         if cached.parameter != "vol_wt_tp" or cached.value is None:
             continue
         values = [layers.get((cached.sample_date, name)) for name in _LAYERS]
-        if None in values:
+        entered = [typed.get((cached.sample_date, name)) for name in _LAYERS]
+        if None in values or None in entered:
             continue
         weights = _layer_weights(reference)
-        rounded = [round(value, 2) for value in values]  # as they are typed into the workbook
+        rounded = [_as_typed(*pair) for pair in zip(values, entered, strict=True)]
         return {
             "sample_date": cached.sample_date.isoformat(),
             "cell": cached.source_ref,
@@ -691,7 +735,8 @@ def _signoff(cycles: list[dict[str, Any]]) -> dict[str, Any]:
                 "status": "pending",
             }
         for detail in cycle.get("qa", {}).get("details", []):
-            if detail["status"] == "quarantined":
+            # Someone has already decided on the samples of a live cycle, in the release itself.
+            if detail["status"] == "quarantined" and not cycle.get("live"):
                 key = f"QA-{detail['record']}-{detail['code']}"
                 items[key] = {
                     "id": key,

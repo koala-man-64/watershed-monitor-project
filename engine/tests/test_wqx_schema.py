@@ -530,8 +530,11 @@ def test_every_workbook_site_name_resolves(session: Session, workbook_name: str)
 
 def test_only_adjudicated_aliases_claim_confirmation(session: Session) -> None:
     confirmed = session.scalars(select(LocationAlias).filter_by(match_status="confirmed")).all()
-    assert {alias.alias_text for alias in confirmed} == {"NewSite4", "New Site 4"}
-    assert all("DEF-02" in alias.adjudicated_by for alias in confirmed)
+    assert {alias.alias_text: "DEF-02" in alias.adjudicated_by for alias in confirmed} == {
+        "NewSite4": True,
+        "New Site 4": True,
+        "Lake Ann Rd": False,  # settled by where the workbook files the lab's average
+    }
 
 
 # --- Loading ----------------------------------------------------------------------------------
