@@ -38,19 +38,11 @@ FLAG_SUMMARY_MISMATCH = "lab_summary_mismatch"
 IntakeRecord = LakeChemistryRecord | LakeProbeRecord | StreamChemistryRecord | StreamProbeRecord
 Row = list[Any]
 
-#: Names in the source files that the station registry does not hold. "Lake Ann Rd" is M 665, not
-#: Reynolds (the Lake Ann outlet): the workbook files its 2026-08-13 average, 12.89, under M 665.
-_LAB_SITE_ALIASES = {
-    "lake ann rd": "M 665",
-    "reynolds rd": "Reynolds",
-    "burnt mill rd": "Burnt Mill",
-    "platte lake (big platte)": LAKE_ALIAS,
-}
 _SITES = {
     name.casefold(): station.site
     for station in STATIONS
     for name in (station.name, station.label, *station.aliases)
-} | _LAB_SITE_ALIASES
+}
 _LAKE_LAYERS = {
     "lake sur": ("sur_tp", "Sur"),
     "lake mid": ("mid_tp", "Mid"),

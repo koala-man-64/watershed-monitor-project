@@ -139,8 +139,7 @@ PRESETS: dict[str, Preset] = {
             alias.casefold(): station.identifier
             for station in STATIONS
             for alias in station.aliases
-        }
-        | {"platte lake (big platte)": "PLIA-LAKE"},
+        },
     ),
     "lcw": Preset(
         organization="LCW",

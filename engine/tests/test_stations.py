@@ -114,3 +114,15 @@ def test_every_name_leads_to_one_station() -> None:
     assert len(names) == len(set(names))
     assert set(SAMPLING_SITE.values()) <= {s.site for s in STATIONS}
     assert [s.site for s in STATIONS if s.reach == MAIN_RIVER][-1] == "USGS"
+
+
+def test_the_published_list_holds_the_names_the_lab_writes() -> None:
+    """The portal checks an upload's site names against this list before anyone approves it."""
+    published = {
+        name: station["site"]
+        for station in station_list(make_dataset(sites=("M 665", "Reynolds", "Burnt Mill")))
+        for name in station["aliases"]
+    }
+    assert published["Lake Ann Rd"] == "M 665"  # not Reynolds, although that is Lake Ann's outlet
+    assert (published["Reynolds Rd"], published["Burnt Mill Rd"]) == ("Reynolds", "Burnt Mill")
+    assert published["Platte Lake (Big Platte)"] == "Platte Lake"
